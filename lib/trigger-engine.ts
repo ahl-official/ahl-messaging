@@ -1281,6 +1281,7 @@ async function resumeWaitingRun(
       isAlchemaneBpid,
       extractIntakeFields,
       isPlausiblePersonName,
+      normalizePersonName,
     } = await import("@/lib/intake-ai-extract");
     const alchemaneIntake = isAlchemaneBpid(base.bpid);
 
@@ -1345,9 +1346,10 @@ async function resumeWaitingRun(
         const okText = isAcceptableAskTextReply(base.inboundText, {
           maxLen: isLongFormAskVar(vnEarly) ? 800 : 80,
         });
-        const ok = nameAsk
-          ? okText && isPlausiblePersonName(base.inboundText)
-          : okText;
+        const cleanedName = nameAsk
+          ? normalizePersonName(base.inboundText)
+          : null;
+        const ok = nameAsk ? okText && Boolean(cleanedName) : okText;
         if (!ok) {
           const remindMsg =
             String(cfg.invalid_reply_message ?? "").trim() ||
@@ -1366,51 +1368,59 @@ async function resumeWaitingRun(
           );
           return true; // stay parked on this ask_text node
         }
+        if (cleanedName) {
+          base.reply.user_name = cleanedName;
+          base.reply.name = cleanedName;
+          base.inboundText = cleanedName;
+        }
       }
-    } else if (
-      node.node_type === "ask_text" &&
-      isNameAskVar(vnEarly) &&
-      String(base.inboundText ?? "").trim() &&
-      !isPlausiblePersonName(base.inboundText)
-    ) {
-      // Name ask without remind_on_invalid still must not save Hi/Hii/etc.
-      await sendText(
-        {
-          contactId: base.contactId,
-          waId: base.waId,
-          bpid: base.bpid,
-          contact: {},
-          vars: {},
-        },
-        String(cfg.invalid_reply_message ?? "").trim() ||
-          "Please tell us your name to proceed further.",
-      );
-      return true;
+    } else if (node.node_type === "ask_text" && isNameAskVar(vnEarly)) {
+      const cleanedName = normalizePersonName(base.inboundText);
+      if (!cleanedName) {
+        // Name ask without remind_on_invalid still must not save Hi/Hii/etc.
+        await sendText(
+          {
+            contactId: base.contactId,
+            waId: base.waId,
+            bpid: base.bpid,
+            contact: {},
+            vars: {},
+          },
+          String(cfg.invalid_reply_message ?? "").trim() ||
+            "Please tell us your name to proceed further.",
+        );
+        return true;
+      }
+      base.reply.user_name = cleanedName;
+      base.reply.name = cleanedName;
+      base.inboundText = cleanedName;
     }
     label = null; // freeform response, follows the single default out-edge
     const vn = vnEarly;
     if (vn && base.inboundText) {
-      // Prefer AI-cleaned values already placed on base.reply for Alchemane.
+      // Prefer AI-cleaned / normalized values already placed on base.reply.
       const valueForVar =
         (isNameAskVar(vn) && base.reply.user_name) ||
         (isCityAskVar(vn) && base.reply.city) ||
         base.inboundText;
-      base.reply[vn] = valueForVar;
+      const nameToSave = isNameAskVar(vn)
+        ? normalizePersonName(String(valueForVar))
+        : null;
+      base.reply[vn] = nameToSave || valueForVar;
       // Typed/extracted name wins over CTWA profile — persist for sheets + skip.
-      if (isNameAskVar(vn) && valueForVar && isPlausiblePersonName(String(valueForVar))) {
-        const typed = String(valueForVar).trim();
-        base.reply.name = typed;
-        base.reply.user_name = typed;
+      if (isNameAskVar(vn) && nameToSave) {
+        base.reply.name = nameToSave;
+        base.reply.user_name = nameToSave;
         void admin
           .from("contacts")
-          .update({ name: typed })
+          .update({ name: nameToSave })
           .eq("id", base.contactId)
           .then(({ error }) => {
             if (error) {
               console.warn("[trigger-engine] save typed name failed:", error.message);
             }
           });
-      } else if (isNameAskVar(vn) && valueForVar && !isPlausiblePersonName(String(valueForVar))) {
+      } else if (isNameAskVar(vn) && valueForVar && !nameToSave) {
         console.log(
           `[trigger-engine] skipped saving non-name "${String(valueForVar).slice(0, 40)}"`,
         );

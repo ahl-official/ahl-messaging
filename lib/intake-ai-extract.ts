@@ -34,6 +34,48 @@ function titleCaseName(s: string): string {
     .join(" ");
 }
 
+const GREETING_ONLY =
+  /^(hi+|hii+|hey+|hello+|helo+|hlo+|ha+|haan|han|yes|yeah|yep|ok|okay|okk|k|thanks|thank you|namaste|good (morning|afternoon|evening)|gm|gn)\.?$/i;
+
+const GREETING_PREFIX =
+  /^(?:hi+|hii+|hey+|hello+|helo+|hlo+|namaste|good (?:morning|afternoon|evening))\s+/i;
+
+const INTRO_PREFIX =
+  /^(?:i'?m|i am|my name is|this is|name is|myself|it'?s)\s+/i;
+
+const TRAILING_FILLER =
+  /\s+(?:here|speaking|this side|se|hoon|hun|hu|ji)\.?$/i;
+
+/**
+ * Pull a clean given name out of messy WhatsApp replies.
+ * "Hello Jayshree here" → "Jayshree"
+ * "My name is Priya" → "Priya"
+ */
+export function normalizePersonName(raw: string | null | undefined): string | null {
+  let t = (raw ?? "").trim().replace(/\s+/g, " ");
+  if (!t) return null;
+
+  // "Hello Jayshree here" / "Hi Priya speaking"
+  const greetHere = t.match(
+    /^(?:hi+|hii+|hey+|hello+|helo+|hlo+|namaste)\s+(.+?)(?:\s+(?:here|speaking|this side))?\.?$/i,
+  );
+  if (greetHere?.[1]) t = greetHere[1].trim();
+
+  t = t.replace(INTRO_PREFIX, "").trim();
+  t = t.replace(GREETING_PREFIX, "").trim();
+  t = t.replace(TRAILING_FILLER, "").trim();
+  // Drop leading "Hello" if still glued somehow
+  t = t.replace(GREETING_PREFIX, "").trim();
+  // "Soniya from Andhra" → keep given name only when used as a name field
+  const fromCity = t.match(
+    /^(.+?)\s+(?:from|in|at|near)\s+[A-Za-z\u0900-\u097F]/i,
+  );
+  if (fromCity?.[1]) t = fromCity[1].trim();
+
+  if (!isPlausiblePersonName(t)) return null;
+  return titleCaseName(t);
+}
+
 /** Reject greetings / CTWA openers / questions that must never become contacts.name. */
 export function isPlausiblePersonName(raw: string | null | undefined): boolean {
   const t = (raw ?? "").trim().replace(/\s+/g, " ");
@@ -51,14 +93,14 @@ export function isPlausiblePersonName(raw: string | null | undefined): boolean {
   ) {
     return false;
   }
-  // Greetings / fillers (incl. Ha, Hii, Heyy, Hiii…)
-  if (
-    /^(hi+|hii+|hey+|hello+|helo+|hlo+|ha+|haan|han|yes|yeah|yep|ok|okay|okk|k|thanks|thank you|namaste|good (morning|afternoon|evening)|gm|gn)\.?$/i.test(
-      t,
-    )
-  ) {
-    return false;
-  }
+  if (GREETING_ONLY.test(t)) return false;
+  // Still starts/ends with greeting filler → not a clean name yet
+  if (GREETING_PREFIX.test(t + " ")) return false;
+  if (TRAILING_FILLER.test(" " + t)) return false;
+  if (/^(hello|hi+|hey+|namaste)\b/i.test(t)) return false;
+  if (/\b(here|speaking)$/i.test(t)) return false;
+  if (/\b(from|near)\b/i.test(t)) return false;
+
   // Must look like a short person name (1–4 words, letters)
   if (!/^[A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.'-]{0,50}$/.test(t)) {
     return false;
@@ -72,35 +114,53 @@ function heuristicNameCity(raw: string): { name: string | null; city: string | n
   const t = raw.trim().replace(/\s+/g, " ");
   if (!t) return { name: null, city: null };
 
+  // Fast path: "Hello Jayshree here" → Jayshree (before city patterns)
+  const cleanedAlone = normalizePersonName(t);
+  if (cleanedAlone && !/\b(from|in|at|near)\b/i.test(t) && !t.includes(",")) {
+    // Only treat as name-only when original had no city signal
+    if (
+      /^(?:hi+|hello+|hey+|i'?m|i am|my name is|this is)/i.test(t) ||
+      /\bhere\b/i.test(t) ||
+      t.split(/\s+/).length <= 3
+    ) {
+      // If it looks like a greeting+name (not "Name from City"), return name
+      if (
+        /^(?:hi+|hii+|hey+|hello+|helo+|i'?m|i am|my name is|this is|name is)/i.test(
+          t,
+        ) ||
+        /\b(here|speaking)\b/i.test(t)
+      ) {
+        return { name: cleanedAlone, city: null };
+      }
+    }
+  }
+
   // "soniya from Andhra" / "I'm Priya in Mumbai" / "name is Rhea, Pune"
   const from = t.match(
     /^(.+?)\s+(?:from|in|at|near)\s+([A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.'-]{1,40})$/i,
   );
   if (from) {
-    const name = from[1]!.replace(/^(i'?m|i am|my name is|this is|name is)\s+/i, "").trim();
+    const name = normalizePersonName(from[1]!);
     const city = from[2]!.trim();
-    if (isPlausiblePersonName(name) && city.length >= 2) {
-      return { name: titleCaseName(name), city: titleCaseName(city) };
+    if (name && city.length >= 2) {
+      return { name, city: titleCaseName(city) };
     }
   }
 
   const comma = t.match(
     /^([A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.'-]{1,40})\s*[,|/]\s*([A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.'-]{1,40})$/,
   );
-  if (comma && isPlausiblePersonName(comma[1]!)) {
-    return {
-      name: titleCaseName(comma[1]!),
-      city: titleCaseName(comma[2]!),
-    };
+  if (comma) {
+    const name = normalizePersonName(comma[1]!);
+    if (name) {
+      return { name, city: titleCaseName(comma[2]!) };
+    }
   }
 
-  // Bare short name (1–3 words, no digits) — never greetings
-  if (
-    /^[A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.'-]{1,40}$/.test(t) &&
-    t.split(/\s+/).length <= 3 &&
-    isPlausiblePersonName(t)
-  ) {
-    return { name: titleCaseName(t), city: null };
+  // Bare short name (1–3 words) — never greetings / "Hello X here"
+  const bare = normalizePersonName(t);
+  if (bare && t.split(/\s+/).length <= 4) {
+    return { name: bare, city: null };
   }
 
   return { name: null, city: null };
@@ -179,8 +239,9 @@ export async function extractIntakeFields(opts: {
 Return JSON only:
 {"name":string|null,"city":string|null,"product_hint":string|null,"clarifying_question":string|null}
 Rules:
-- name = person's given name only (no city, no "from X", no greetings). Title Case.
-- NEVER treat greetings or fillers as a name: Hi, Hii, Ha, Hey, Hello, Yes, Ok, Thanks, Tell me more, etc. → name=null.
+- name = person's given name ONLY (e.g. "Hello Jayshree here" → "Jayshree"). Title Case.
+- Strip greetings/fillers: Hello/Hi/Hey/Namaste, "my name is", trailing "here"/"speaking".
+- NEVER treat greetings alone as a name: Hi, Hii, Ha, Hey, Hello, Yes, Ok, Thanks, Tell me more → name=null.
 - city = city/area/region only (e.g. Mumbai, Andhra Pradesh). Title Case. Not a full sentence.
 - If the message is only a city while we asked for name, name=null and put city in city.
 - If the message is only a name while we asked for city, city=null.
@@ -200,10 +261,8 @@ ${optionLine}`,
         product_hint?: string | null;
         clarifying_question?: string | null;
       };
-      if (parsed.name && isPlausiblePersonName(String(parsed.name))) {
-        name = titleCaseName(String(parsed.name));
-      } else if (parsed.name) {
-        name = null;
+      if (parsed.name) {
+        name = normalizePersonName(String(parsed.name));
       }
       if (parsed.city && String(parsed.city).trim().length >= 2) {
         city = titleCaseName(String(parsed.city));
@@ -225,7 +284,7 @@ ${optionLine}`,
 
   const cityOption = matchCityOption(city, opts.cityOptions ?? []);
 
-  if (name && !isPlausiblePersonName(name)) name = null;
+  name = name ? normalizePersonName(name) : null;
 
   let okForFocus = false;
   if (opts.focus === "name") okForFocus = Boolean(name);
