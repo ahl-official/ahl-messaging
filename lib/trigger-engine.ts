@@ -61,6 +61,32 @@ const AWAIT_REPLY = "__AWAIT_REPLY__";
 const WAIT_DELAY = "__WAIT__";
 
 // ---------------------------------------------------------------------
+/** Meta / LP click bodies — often a full URL, not the WA prefill phrase. */
+function isLpOrCtwaClickPayload(text: string): boolean {
+  const t = (text || "").trim();
+  if (!t) return false;
+  if (/\b(fbclid|gclid|ctwa_clid|wa_tracking)\b/i.test(t)) return true;
+  if (/lp\.(alchemane|americanhairline|hairscalptradingco)\./i.test(t)) return true;
+  if (/Path=%2Flp%2F|Path=\/lp\//i.test(t)) return true;
+  if (
+    /https?:\/\//i.test(t) &&
+    /(CampaignName|AdSetName|AdName|CampaignSource|utm_campaign|utm_source)=/i.test(t)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isTellMeMoreIntakeConfig(cfg: FlowRow["trigger_config"]): boolean {
+  const phrases = (cfg.phrases ?? []).map((p) => p.trim().toLowerCase());
+  return phrases.some(
+    (p) =>
+      p.includes("tell me more") ||
+      p.includes("know more about hair") ||
+      p.includes("hi! tell me more"),
+  );
+}
+
 // Matching — does the inbound text satisfy a keyword flow's trigger?
 // ---------------------------------------------------------------------
 function textMatches(text: string, cfg: FlowRow["trigger_config"]): boolean {
@@ -68,9 +94,22 @@ function textMatches(text: string, cfg: FlowRow["trigger_config"]): boolean {
   if (phrases.length === 0) return false;
   const t = text.trim().toLowerCase();
   const mode = cfg.match ?? "contains";
-  return phrases.some((p) =>
-    mode === "exact" ? t === p : mode === "starts" ? t.startsWith(p) : t.includes(p),
-  );
+  if (
+    phrases.some((p) =>
+      mode === "exact" ? t === p : mode === "starts" ? t.startsWith(p) : t.includes(p),
+    )
+  ) {
+    return true;
+  }
+  // Ad / landing-page clicks arrive as https://lp…?CampaignName=… — start the
+  // UTM intake flow even when the phrase "Hi! Tell me more" is not in the body.
+  if (isLpOrCtwaClickPayload(text) && isTellMeMoreIntakeConfig(cfg)) {
+    console.log(
+      `[trigger-engine] keyword match via LP/CTWA click payload (tell-me-more intake)`,
+    );
+    return true;
+  }
+  return false;
 }
 
 /** True when free-text looks like a real answer (name/city/concern), not a UTM dump. */
@@ -428,11 +467,25 @@ async function recentCompletedIntakeCampaign(
   return { runId: run.id as string, fingerprint: fp || "|" };
 }
 
+/** Placeholder / empty fingerprints must not block a fresh LP click. */
+function isUsableCampaignFingerprint(fp: string | null | undefined): boolean {
+  const s = (fp || "").trim().toLowerCase();
+  if (!s || s === "|") return false;
+  // Unresolved Meta templates: {{campaign.name}} / %7B%7Bcampaign.name%7D%7D
+  if (s.includes("{{") || s.includes("%7b%7b") || s.includes("campaign.name")) {
+    return false;
+  }
+  return true;
+}
+
 /** True when this "Hi! Tell me more" should NOT restart intake. */
 function isSameCampaignReclick(
   inboundFp: string,
   lastFp: string | null | undefined,
 ): boolean {
+  if (!isUsableCampaignFingerprint(inboundFp) || !isUsableCampaignFingerprint(lastFp)) {
+    return false;
+  }
   const a = (inboundFp || "|").toLowerCase();
   const b = (lastFp || "|").toLowerCase();
   return a === b;
