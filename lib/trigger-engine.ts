@@ -1277,9 +1277,11 @@ async function resumeWaitingRun(
   if (node.node_type === "wait_reply" || node.node_type === "ask_text" || node.node_type === "ask_file") {
     // Ask Text can require a real answer (not UTM dump / empty) before advancing.
     const vnEarly = String(cfg.var_name ?? "").trim();
-    const { isAlchemaneBpid, extractIntakeFields } = await import(
-      "@/lib/intake-ai-extract"
-    );
+    const {
+      isAlchemaneBpid,
+      extractIntakeFields,
+      isPlausiblePersonName,
+    } = await import("@/lib/intake-ai-extract");
     const alchemaneIntake = isAlchemaneBpid(base.bpid);
 
     if (node.node_type === "ask_text" && cfg.remind_on_invalid) {
@@ -1339,9 +1341,13 @@ async function resumeWaitingRun(
           `[trigger-engine] Alchemane AI extract focus=${focus} name=${extracted.name} city=${extracted.city}`,
         );
       } else {
-        const ok = isAcceptableAskTextReply(base.inboundText, {
+        const nameAsk = isNameAskVar(vnEarly);
+        const okText = isAcceptableAskTextReply(base.inboundText, {
           maxLen: isLongFormAskVar(vnEarly) ? 800 : 80,
         });
+        const ok = nameAsk
+          ? okText && isPlausiblePersonName(base.inboundText)
+          : okText;
         if (!ok) {
           const remindMsg =
             String(cfg.invalid_reply_message ?? "").trim() ||
@@ -1361,6 +1367,25 @@ async function resumeWaitingRun(
           return true; // stay parked on this ask_text node
         }
       }
+    } else if (
+      node.node_type === "ask_text" &&
+      isNameAskVar(vnEarly) &&
+      String(base.inboundText ?? "").trim() &&
+      !isPlausiblePersonName(base.inboundText)
+    ) {
+      // Name ask without remind_on_invalid still must not save Hi/Hii/etc.
+      await sendText(
+        {
+          contactId: base.contactId,
+          waId: base.waId,
+          bpid: base.bpid,
+          contact: {},
+          vars: {},
+        },
+        String(cfg.invalid_reply_message ?? "").trim() ||
+          "Please tell us your name to proceed further.",
+      );
+      return true;
     }
     label = null; // freeform response, follows the single default out-edge
     const vn = vnEarly;
@@ -1372,7 +1397,7 @@ async function resumeWaitingRun(
         base.inboundText;
       base.reply[vn] = valueForVar;
       // Typed/extracted name wins over CTWA profile — persist for sheets + skip.
-      if (isNameAskVar(vn) && valueForVar) {
+      if (isNameAskVar(vn) && valueForVar && isPlausiblePersonName(String(valueForVar))) {
         const typed = String(valueForVar).trim();
         base.reply.name = typed;
         base.reply.user_name = typed;
@@ -1385,6 +1410,10 @@ async function resumeWaitingRun(
               console.warn("[trigger-engine] save typed name failed:", error.message);
             }
           });
+      } else if (isNameAskVar(vn) && valueForVar && !isPlausiblePersonName(String(valueForVar))) {
+        console.log(
+          `[trigger-engine] skipped saving non-name "${String(valueForVar).slice(0, 40)}"`,
+        );
       }
       // Post-thanks freeform query / voice → end intake and let AI guide
       // (prices / confidential / off-topic → human handoff inside AI).
@@ -1606,7 +1635,10 @@ async function resumeWaitingRun(
       );
       if (nameLike?.[1]) {
         const typed = nameLike[1].trim().slice(0, 80);
-        if (typed.length >= 2) {
+        const { isPlausiblePersonName: okName } = await import(
+          "@/lib/intake-ai-extract"
+        );
+        if (okName(typed)) {
           base.reply.user_name = typed;
           base.reply.name = typed;
           void admin

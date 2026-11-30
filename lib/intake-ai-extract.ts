@@ -34,6 +34,40 @@ function titleCaseName(s: string): string {
     .join(" ");
 }
 
+/** Reject greetings / CTWA openers / questions that must never become contacts.name. */
+export function isPlausiblePersonName(raw: string | null | undefined): boolean {
+  const t = (raw ?? "").trim().replace(/\s+/g, " ");
+  if (!t || t.length < 2 || t.length > 60) return false;
+  if (/\d/.test(t)) return false;
+  if (/^https?:\/\//i.test(t)) return false;
+  if (/\b(utm_|fbclid|gclid|ctwa)/i.test(t)) return false;
+  if (/[?=&#]/.test(t) && t.includes("=")) return false;
+  // Questions / bot copy leaked as "names"
+  if (/[?]/.test(t)) return false;
+  if (
+    /\b(where are you|tell me more|located|what (is|are)|how much|kitna|charge|price)\b/i.test(
+      t,
+    )
+  ) {
+    return false;
+  }
+  // Greetings / fillers (incl. Ha, Hii, Heyy, Hiii…)
+  if (
+    /^(hi+|hii+|hey+|hello+|helo+|hlo+|ha+|haan|han|yes|yeah|yep|ok|okay|okk|k|thanks|thank you|namaste|good (morning|afternoon|evening)|gm|gn)\.?$/i.test(
+      t,
+    )
+  ) {
+    return false;
+  }
+  // Must look like a short person name (1–4 words, letters)
+  if (!/^[A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.'-]{0,50}$/.test(t)) {
+    return false;
+  }
+  if (t.split(/\s+/).length > 4) return false;
+  const letters = (t.match(/[A-Za-z\u0900-\u097F]/g) ?? []).join("");
+  return letters.length >= 2;
+}
+
 function heuristicNameCity(raw: string): { name: string | null; city: string | null } {
   const t = raw.trim().replace(/\s+/g, " ");
   if (!t) return { name: null, city: null };
@@ -45,7 +79,7 @@ function heuristicNameCity(raw: string): { name: string | null; city: string | n
   if (from) {
     const name = from[1]!.replace(/^(i'?m|i am|my name is|this is|name is)\s+/i, "").trim();
     const city = from[2]!.trim();
-    if (name.length >= 2 && city.length >= 2) {
+    if (isPlausiblePersonName(name) && city.length >= 2) {
       return { name: titleCaseName(name), city: titleCaseName(city) };
     }
   }
@@ -53,19 +87,18 @@ function heuristicNameCity(raw: string): { name: string | null; city: string | n
   const comma = t.match(
     /^([A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.'-]{1,40})\s*[,|/]\s*([A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.'-]{1,40})$/,
   );
-  if (comma) {
+  if (comma && isPlausiblePersonName(comma[1]!)) {
     return {
       name: titleCaseName(comma[1]!),
       city: titleCaseName(comma[2]!),
     };
   }
 
-  // Bare short name (1–3 words, no digits)
+  // Bare short name (1–3 words, no digits) — never greetings
   if (
     /^[A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.'-]{1,40}$/.test(t) &&
     t.split(/\s+/).length <= 3 &&
-    !/\d/.test(t) &&
-    !/^(hi|hello|hey|yes|ok|okay|thanks|thank you)$/i.test(t)
+    isPlausiblePersonName(t)
   ) {
     return { name: titleCaseName(t), city: null };
   }
@@ -147,10 +180,11 @@ Return JSON only:
 {"name":string|null,"city":string|null,"product_hint":string|null,"clarifying_question":string|null}
 Rules:
 - name = person's given name only (no city, no "from X", no greetings). Title Case.
+- NEVER treat greetings or fillers as a name: Hi, Hii, Ha, Hey, Hello, Yes, Ok, Thanks, Tell me more, etc. → name=null.
 - city = city/area/region only (e.g. Mumbai, Andhra Pradesh). Title Case. Not a full sentence.
 - If the message is only a city while we asked for name, name=null and put city in city.
 - If the message is only a name while we asked for city, city=null.
-- product_hint = extensions/topper/wig interest if clearly stated, else null.
+- product_hint = extensions/topper/wig/eyelash interest if clearly stated, else null.
 - clarifying_question = one short WhatsApp line ONLY if the focused field is still missing; else null.
 - Never invent a name or city that is not implied.
 Focus right now: ${opts.focus}.
@@ -166,8 +200,10 @@ ${optionLine}`,
         product_hint?: string | null;
         clarifying_question?: string | null;
       };
-      if (parsed.name && String(parsed.name).trim().length >= 2) {
+      if (parsed.name && isPlausiblePersonName(String(parsed.name))) {
         name = titleCaseName(String(parsed.name));
+      } else if (parsed.name) {
+        name = null;
       }
       if (parsed.city && String(parsed.city).trim().length >= 2) {
         city = titleCaseName(String(parsed.city));
@@ -188,6 +224,8 @@ ${optionLine}`,
   }
 
   const cityOption = matchCityOption(city, opts.cityOptions ?? []);
+
+  if (name && !isPlausiblePersonName(name)) name = null;
 
   let okForFocus = false;
   if (opts.focus === "name") okForFocus = Boolean(name);
