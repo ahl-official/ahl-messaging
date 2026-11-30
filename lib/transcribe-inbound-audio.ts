@@ -130,6 +130,11 @@ export async function transcribeInboundAudioMessage(
   form.append("model", "whisper-1");
   // Faster + more stable for short WA notes (en/hi mix still works well).
   form.append("response_format", "json");
+  // Bias toward short WhatsApp replies (names, cities, booking intents).
+  form.append(
+    "prompt",
+    "WhatsApp voice note for a salon CRM. Transcribe clearly. May be English or Hinglish. Common words: Mumbai, Bangalore, Delhi, Hyderabad, Pune, book, call, appointment.",
+  );
 
   let transcript = "";
   try {
@@ -137,7 +142,8 @@ export async function transcribeInboundAudioMessage(
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}` },
       body: form,
-      signal: AbortSignal.timeout(45_000),
+      // Short WA notes should finish well under this; fail fast to retry path.
+      signal: AbortSignal.timeout(30_000),
     });
     const raw = await res.text();
     if (!res.ok) {

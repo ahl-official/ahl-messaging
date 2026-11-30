@@ -1,18 +1,20 @@
-// Firebase CRM → oneinbox stage/assignee sync + Task 2 drip enroll.
+// CRM → oneinbox stage/assignee sync.
+//
+// AHL: Firebase createLead/updateLead → brand "ahl" (default) + Task 2 drip enroll.
+// Alchemane: Apps Script sheet onEdit → brand "alchemane" (no AHL drips).
 //
 //   POST /api/ahl-crm/sync
 //   Authorization: Bearer <WEBHOOK_INTERNAL_TOKEN>
 //   Body JSON:
 //   {
+//     "brand": "alchemane",          // optional; default "ahl"
 //     "mobileNo": "9198…",
-//     "leadUniqueId": "Lead ID - 26474",
+//     "leadUniqueId": "optional",
 //     "leadStatus": "Warm Lead",
-//     "assignedTo": "Mehjabeen",
+//     "assignedTo": "Aditi",
 //     "assignedToEmail": "optional@…",
 //     "clientName": "optional"
 //   }
-//
-// Call this from Firebase createLead/updateLead (and sheet assign if needed).
 
 import { NextResponse, type NextRequest } from "next/server";
 import { applyAhlCrmLeadToContacts } from "@/lib/ahl-crm-sync";
@@ -39,7 +41,8 @@ function tokenFromRequest(req: NextRequest, bodyToken: string): boolean {
 export async function GET() {
   return NextResponse.json({
     ok: true,
-    message: "AHL CRM → oneinbox sync + Task 2 drip enroll",
+    message:
+      "CRM → oneinbox sync. Pass brand=ahl (default, + Task2 drips) or brand=alchemane.",
   });
 }
 
@@ -61,6 +64,7 @@ export async function POST(req: NextRequest) {
   const assignedTo = (body.assignedTo as string) ?? null;
   const assignedToEmail = (body.assignedToEmail as string) ?? null;
   const clientName = (body.clientName as string) ?? null;
+  const brand = (body.brand as string) ?? "ahl";
 
   const result = await applyAhlCrmLeadToContacts({
     mobileNo,
@@ -69,12 +73,14 @@ export async function POST(req: NextRequest) {
     assignedTo,
     assignedToEmail,
     clientName,
+    brand,
   });
 
-  // Task 2: enroll into stage-matched drips (Mehjabeen pilot + AHL Messaging).
+  // Task 2 drips are AHL Messaging only — skip for Alchemane sheet sync.
   let dripsEnrolled = 0;
+  const isAlchemane = result.brand === "alchemane";
   const mobileDigits = String(mobileNo ?? "").replace(/\D/g, "");
-  if (mobileDigits.length >= 10 && leadStatus) {
+  if (!isAlchemane && mobileDigits.length >= 10 && leadStatus) {
     const lead: ParsedLsqLead = {
       mobile: mobileDigits,
       prospect_id: leadUniqueId ? String(leadUniqueId).trim() : null,
@@ -100,6 +106,8 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
+    brand: result.brand,
+    bpid: result.bpid,
     updated: result.updated,
     matchedIds: result.matchedIds,
     ensuredAhlMessaging: result.ensuredAhlMessaging,

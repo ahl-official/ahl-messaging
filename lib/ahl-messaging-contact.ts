@@ -8,6 +8,16 @@ import { resolveTeamMember } from "@/lib/ahl-crm-sync";
 export const AHL_MESSAGING_BPID =
   (process.env.AHL_MESSAGING_BPID || "").trim() || "1198859879988526";
 
+/** Meta Cloud API phone_number_id for Alchemane Hair Extensions. */
+export const ALCHEMANE_MESSAGING_BPID =
+  (process.env.ALCHEMANE_MESSAGING_BPID || "").trim() || "1313214928544905";
+
+export type CrmBrand = "ahl" | "alchemane";
+
+export function messagingBpidForBrand(brand: CrmBrand): string {
+  return brand === "alchemane" ? ALCHEMANE_MESSAGING_BPID : AHL_MESSAGING_BPID;
+}
+
 function digitsOnly(v: string): string {
   return v.replace(/\D/g, "");
 }
@@ -28,11 +38,13 @@ export type EnsureAhlMessagingContactInput = {
   ownerEmail?: string | null;
   prospectId?: string | null;
   leadNumber?: string | null;
+  /** Defaults to AHL Messaging. Pass alchemane BPID for Alchemane CRM sync. */
+  businessPhoneNumberId?: string | null;
 };
 
 /**
- * Find or create a contact on AHL Messaging for this mobile.
- * Used before drip enroll so CRM-only leads still get a send target.
+ * Find or create a contact on AHL Messaging (or another Meta BPID) for this mobile.
+ * Used before drip enroll / CRM sync so sheet-only leads still get a send target.
  */
 export async function ensureAhlMessagingContact(
   input: EnsureAhlMessagingContactInput,
@@ -41,7 +53,8 @@ export async function ensureAhlMessagingContact(
   if (!waId) return null;
 
   const admin = createServiceRoleClient();
-  const bpid = AHL_MESSAGING_BPID;
+  const bpid =
+    (input.businessPhoneNumberId || "").trim() || AHL_MESSAGING_BPID;
 
   const { data: existing } = await admin
     .from("contacts")

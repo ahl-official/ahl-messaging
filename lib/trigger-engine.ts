@@ -873,6 +873,28 @@ function pickButton(node: NodeRow, text: string): string | null {
       return contains[0];
     }
   }
+  // Voice / freeform: option name appears inside a longer reply
+  // ("I'm in Mumbai right now" → Mumbai). Prefer longest unique hit.
+  const embedded = options
+    .map((o) => o.trim())
+    .filter((o) => {
+      const opt = o.toLowerCase();
+      if (opt.length < 3) return false;
+      if (/^none of the above$/i.test(o) || /^other$/i.test(o)) return false;
+      return bare.includes(opt);
+    })
+    .sort((a, b) => b.length - a.length);
+  if (embedded.length === 1) {
+    console.log(`[trigger-engine] pickButton matched by embedded option → "${embedded[0]}"`);
+    return embedded[0];
+  }
+  if (
+    embedded.length > 1 &&
+    embedded[0]!.length > embedded[1]!.length
+  ) {
+    console.log(`[trigger-engine] pickButton matched by longest embedded → "${embedded[0]}"`);
+    return embedded[0]!;
+  }
   console.log(`[trigger-engine] pickButton matched by text → null (no match)`);
   return null;
 }
@@ -1255,6 +1277,11 @@ async function resumeWaitingRun(
   if (node.node_type === "wait_reply" || node.node_type === "ask_text" || node.node_type === "ask_file") {
     // Ask Text can require a real answer (not UTM dump / empty) before advancing.
     const vnEarly = String(cfg.var_name ?? "").trim();
+    const { isAlchemaneBpid, extractIntakeFields } = await import(
+      "@/lib/intake-ai-extract"
+    );
+    const alchemaneIntake = isAlchemaneBpid(base.bpid);
+
     if (node.node_type === "ask_text" && cfg.remind_on_invalid) {
       const isAudioReply =
         base.reply.audio_received === "yes" ||
@@ -1267,30 +1294,86 @@ async function resumeWaitingRun(
         );
         return true;
       }
-      const ok = isAcceptableAskTextReply(base.inboundText, {
-        maxLen: isLongFormAskVar(vnEarly) ? 800 : 80,
-      });
-      if (!ok) {
-        const remindMsg =
-          String(cfg.invalid_reply_message ?? "").trim() ||
-          (isLongFormAskVar(vnEarly)
-            ? "Please share a short description to continue."
-            : "Please tell us your name to proceed further.");
-        await sendText(
-          { contactId: base.contactId, waId: base.waId, bpid: base.bpid, contact: {}, vars: {} },
-          remindMsg,
+
+      // Alchemane: AI extracts name/city from messy replies instead of
+      // accepting raw text ("soniya from Andhra" → name Soniya + city Andhra).
+      if (
+        alchemaneIntake &&
+        (isNameAskVar(vnEarly) || isCityAskVar(vnEarly)) &&
+        String(base.inboundText ?? "").trim()
+      ) {
+        const focus = isNameAskVar(vnEarly) ? "name" : "city";
+        const extracted = await extractIntakeFields({
+          text: base.inboundText,
+          focus,
+        });
+        if (!extracted.okForFocus) {
+          await sendText(
+            {
+              contactId: base.contactId,
+              waId: base.waId,
+              bpid: base.bpid,
+              contact: {},
+              vars: {},
+            },
+            extracted.clarifyingQuestion ||
+              String(cfg.invalid_reply_message ?? "").trim() ||
+              (focus === "name"
+                ? "Please tell us your name to proceed further."
+                : "Which city or area are you in?"),
+          );
+          return true;
+        }
+        if (extracted.name) {
+          base.reply.user_name = extracted.name;
+          base.reply.name = extracted.name;
+          base.inboundText = extracted.name;
+        }
+        if (extracted.city) {
+          base.reply.city = extracted.city;
+        }
+        if (extracted.productHint) {
+          base.reply.product_hint = extracted.productHint;
+        }
+        console.log(
+          `[trigger-engine] Alchemane AI extract focus=${focus} name=${extracted.name} city=${extracted.city}`,
         );
-        return true; // stay parked on this ask_text node
+      } else {
+        const ok = isAcceptableAskTextReply(base.inboundText, {
+          maxLen: isLongFormAskVar(vnEarly) ? 800 : 80,
+        });
+        if (!ok) {
+          const remindMsg =
+            String(cfg.invalid_reply_message ?? "").trim() ||
+            (isLongFormAskVar(vnEarly)
+              ? "Please share a short description to continue."
+              : "Please tell us your name to proceed further.");
+          await sendText(
+            {
+              contactId: base.contactId,
+              waId: base.waId,
+              bpid: base.bpid,
+              contact: {},
+              vars: {},
+            },
+            remindMsg,
+          );
+          return true; // stay parked on this ask_text node
+        }
       }
     }
     label = null; // freeform response, follows the single default out-edge
     const vn = vnEarly;
     if (vn && base.inboundText) {
-      base.reply[vn] = base.inboundText;
-      // Typed name wins over CTWA/WhatsApp profile — persist so returning
-      // leads skip ask-name next time, and sheet updates get the real name.
-      if (isNameAskVar(vn) && isAcceptableAskTextReply(base.inboundText)) {
-        const typed = base.inboundText.trim();
+      // Prefer AI-cleaned values already placed on base.reply for Alchemane.
+      const valueForVar =
+        (isNameAskVar(vn) && base.reply.user_name) ||
+        (isCityAskVar(vn) && base.reply.city) ||
+        base.inboundText;
+      base.reply[vn] = valueForVar;
+      // Typed/extracted name wins over CTWA profile — persist for sheets + skip.
+      if (isNameAskVar(vn) && valueForVar) {
+        const typed = String(valueForVar).trim();
         base.reply.name = typed;
         base.reply.user_name = typed;
         void admin
@@ -1311,8 +1394,139 @@ async function resumeWaitingRun(
       }
     }
   } else {
+    const isAudioReplyBtn =
+      base.reply.audio_received === "yes" ||
+      base.reply.last_reply_type === "audio";
+    // Voice on ask_list / ask_button: wait for Whisper before matching options.
+    if (isAudioReplyBtn && !String(base.inboundText ?? "").trim()) {
+      console.log(
+        `[trigger-engine] ${node.node_type} waiting for Whisper transcript node=${node.id}`,
+      );
+      return true;
+    }
+
     let chosen = pickButton(node, base.inboundText);
     console.log(`[trigger-engine] resumeWaitingRun: pickButton result="${chosen}" for reply="${base.inboundText}" on node=${node.id} type=${node.node_type}`);
+
+    // City list + spoken/typed freeform that didn't match a button.
+    // Alchemane: AI extracts city (and name if present); otherwise raw capture.
+    const vnList = String(cfg.var_name ?? "").trim().toLowerCase();
+    if (
+      chosen == null &&
+      (node.node_type === "ask_list" || node.node_type === "ask_button") &&
+      vnList === "city" &&
+      String(base.inboundText ?? "").trim()
+    ) {
+      const opts = Array.isArray(cfg.buttons)
+        ? cfg.buttons.map((b: { label?: string } | string) =>
+            typeof b === "string" ? b : String(b?.label ?? ""),
+          )
+        : [];
+      const { isAlchemaneBpid, extractIntakeFields } = await import(
+        "@/lib/intake-ai-extract"
+      );
+
+      let cityText = String(base.inboundText).trim().slice(0, 80);
+      if (isAlchemaneBpid(base.bpid)) {
+        const extracted = await extractIntakeFields({
+          text: base.inboundText,
+          focus: "city",
+          cityOptions: opts,
+        });
+        if (extracted.cityOption) {
+          chosen = extracted.cityOption;
+          base.reply.city = extracted.cityOption;
+          if (extracted.name) {
+            base.reply.user_name = extracted.name;
+            base.reply.name = extracted.name;
+          }
+          if (extracted.productHint) {
+            base.reply.product_hint = extracted.productHint;
+          }
+          console.log(
+            `[trigger-engine] Alchemane city AI → option "${chosen}"`,
+          );
+        } else if (extracted.okForFocus && extracted.city) {
+          cityText = extracted.city;
+          base.reply.city = extracted.city;
+          if (extracted.name) {
+            base.reply.user_name = extracted.name;
+            base.reply.name = extracted.name;
+          }
+        } else if (extracted.clarifyingQuestion) {
+          await sendText(
+            {
+              contactId: base.contactId,
+              waId: base.waId,
+              bpid: base.bpid,
+              contact: {},
+              vars: {},
+            },
+            extracted.clarifyingQuestion,
+          );
+          return true;
+        }
+      } else {
+        base.reply.city = cityText;
+      }
+
+      if (chosen == null) {
+        base.reply.city = base.reply.city || cityText;
+        const noneLabel =
+          opts.find((o: string) => /none of the above/i.test(o)) ||
+          opts.find((o: string) => /^other$/i.test(o)) ||
+          null;
+        if (noneLabel) {
+          console.log(
+            `[trigger-engine] city freeform/voice → "${noneLabel}" city="${base.reply.city}"`,
+          );
+          const midId = resolveNext(
+            run.current_node_id as string,
+            noneLabel,
+            edges,
+            node,
+          );
+          if (midId) {
+            const { data: midNode } = await admin
+              .from("trigger_nodes")
+              .select("*")
+              .eq("id", midId)
+              .maybeSingle();
+            const midCfg = (midNode?.config ?? {}) as Record<string, unknown>;
+            const midVar = String(midCfg.var_name ?? "").trim().toLowerCase();
+            // Skip redundant "type your city" when we already extracted it.
+            if (
+              midNode &&
+              midNode.node_type === "ask_text" &&
+              midVar === "city"
+            ) {
+              const afterCustom = resolveNext(
+                midId,
+                null,
+                edges,
+                midNode as NodeRow,
+              );
+              if (afterCustom) {
+                await runFlow(
+                  admin,
+                  { id: run.flow_id as string },
+                  {
+                    contactId: base.contactId,
+                    waId: base.waId,
+                    bpid: base.bpid,
+                  },
+                  afterCustom,
+                  run.id as string,
+                  base.reply,
+                );
+                return true;
+              }
+            }
+            chosen = noneLabel;
+          }
+        }
+      }
+    }
 
     // Post-photos query step: Type | Send a voice note | I'm all set.
     // Accept typed text / voice without requiring the button tap first.

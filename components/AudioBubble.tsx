@@ -22,6 +22,31 @@ interface TranscriptResp {
   error?: string;
 }
 
+/** Proxy/auth failures often return HTML — avoid "Unexpected token '<'". */
+async function safeJson<T extends Record<string, unknown>>(
+  res: Response,
+): Promise<T & { error?: string }> {
+  let body = "";
+  try {
+    body = await res.text();
+  } catch {
+    return { error: `HTTP ${res.status} (no body)` } as T & { error?: string };
+  }
+  const trimmed = body.trim();
+  if (!trimmed) {
+    return { error: `HTTP ${res.status} (empty response)` } as T & {
+      error?: string;
+    };
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    return {
+      error: `HTTP ${res.status}: ${trimmed.slice(0, 160)}`,
+    } as T & { error?: string };
+  }
+}
+
 export function AudioBubble({ messageId, url, caption }: Props) {
   const [transcript, setTranscript] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -39,8 +64,8 @@ export function AudioBubble({ messageId, url, caption }: Props) {
     if (isOptimistic) return;
     let cancelled = false;
     void fetch(`/api/messages/${messageId}/transcribe`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((j: TranscriptResp) => {
+      .then((r) => safeJson<TranscriptResp>(r))
+      .then((j) => {
         if (cancelled) return;
         if (j.transcript) setTranscript(j.transcript);
       })
@@ -55,11 +80,14 @@ export function AudioBubble({ messageId, url, caption }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/messages/${messageId}/transcribe`, {
-        method: "POST",
-      });
-      const json = (await res.json()) as TranscriptResp;
-      if (!res.ok || !json.ok) {
+      // kick=1 re-triggers flow/AI after Whisper (needed if auto-transcribe
+      // failed earlier or flow was waiting on this voice).
+      const res = await fetch(
+        `/api/messages/${messageId}/transcribe?kick=1`,
+        { method: "POST" },
+      );
+      const json = await safeJson<TranscriptResp>(res);
+      if (!res.ok || json.ok === false) {
         setError(json.error ?? `HTTP ${res.status}`);
         return;
       }

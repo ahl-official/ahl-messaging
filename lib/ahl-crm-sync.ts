@@ -1,7 +1,13 @@
-// Apply AHL Firebase CRM lead updates onto oneinbox contacts.
-// Match by trailing 10 digits of mobile (same approach as LSQ webhook).
+// Apply CRM lead updates (AHL Firebase or Alchemane Apps Script sheet)
+// onto oneinbox contacts. Match by trailing 10 digits of mobile.
 
 import { createServiceRoleClient } from "@/lib/supabase/server";
+import {
+  ALCHEMANE_MESSAGING_BPID,
+  AHL_MESSAGING_BPID,
+  messagingBpidForBrand,
+  type CrmBrand,
+} from "@/lib/ahl-messaging-contact";
 
 export type AhlCrmLeadSyncPayload = {
   mobileNo?: string | null;
@@ -11,6 +17,8 @@ export type AhlCrmLeadSyncPayload = {
   /** Optional email if CRM ever sends it */
   assignedToEmail?: string | null;
   clientName?: string | null;
+  /** ahl (default) → AHL Messaging; alchemane → Alchemane HE number */
+  brand?: CrmBrand | string | null;
 };
 
 function digitsOnly(v: string): string {
@@ -23,10 +31,15 @@ function last10(mobile: string): string | null {
   return d.slice(-10);
 }
 
+function normalizeBrand(raw: string | null | undefined): CrmBrand {
+  const s = (raw ?? "").trim().toLowerCase();
+  if (s === "alchemane" || s === "alc" || s === "he") return "alchemane";
+  return "ahl";
+}
+
 /** Resolve CRM assignee display name / email → team_members row.
- *  Firebase round-robin stores display names ("Rahul", "Mehjabeen");
- *  inbox "LSQ-assigned only" filters on team_members.email — so we must
- *  map name → login email here. */
+ *  Firebase / sheet round-robin stores display names ("Rahul", "Aditi");
+ *  inbox filters on team_members.email — so we must map name → login email. */
 export async function resolveTeamMember(
   admin: ReturnType<typeof createServiceRoleClient>,
   assignedTo: string | null | undefined,
@@ -59,42 +72,61 @@ export async function resolveTeamMember(
     .limit(200);
 
   const needle = name.toLowerCase();
-  const match = ((rows ?? []) as Array<{
-    user_id: string | null;
-    email: string;
-    full_name: string | null;
-    first_name: string | null;
-  }>).find((r) => {
+  const match = (
+    (rows ?? []) as Array<{
+      user_id: string | null;
+      email: string;
+      full_name: string | null;
+      first_name: string | null;
+    }>
+  ).find((r) => {
     const full = (r.full_name ?? "").trim().toLowerCase();
     const first = (r.first_name ?? "").trim().toLowerCase();
     if (full && (full === needle || full.startsWith(needle) || needle.startsWith(full))) {
       return true;
     }
     if (first && first === needle) return true;
-    // "Mehjabeen" vs "Mehjabeen Something"
     if (full && full.split(/\s+/)[0] === needle) return true;
     return false;
   });
 
   if (!match) return null;
-  return { user_id: match.user_id, email: match.email, name: match.full_name };
+  return {
+    user_id: match.user_id,
+    email: match.email,
+    name: match.full_name || match.first_name,
+  };
 }
 
 /**
  * Mirror CRM stage + assignee onto matching WhatsApp contacts.
- * Always ensures an AHL Messaging contact exists so Task 2 drips can enroll.
- * Returns how many contact rows were updated.
+ * Ensures a contact on the brand's messaging BPID so CRM-only leads still appear.
  */
 export async function applyAhlCrmLeadToContacts(
   payload: AhlCrmLeadSyncPayload,
-): Promise<{ updated: number; matchedIds: string[]; ensuredAhlMessaging: boolean }> {
+): Promise<{
+  updated: number;
+  matchedIds: string[];
+  ensuredAhlMessaging: boolean;
+  brand: CrmBrand;
+  bpid: string;
+}> {
+  const brand = normalizeBrand(payload.brand);
+  const bpid = messagingBpidForBrand(brand);
   const mobile = String(payload.mobileNo ?? "").trim();
   const ten = last10(mobile);
-  if (!ten) return { updated: 0, matchedIds: [], ensuredAhlMessaging: false };
+  if (!ten) {
+    return {
+      updated: 0,
+      matchedIds: [],
+      ensuredAhlMessaging: false,
+      brand,
+      bpid,
+    };
+  }
 
   const admin = createServiceRoleClient();
 
-  // Task 2: always have a send target on AHL Messaging (Meta templates).
   const { ensureAhlMessagingContact } = await import("@/lib/ahl-messaging-contact");
   const ensured = await ensureAhlMessagingContact({
     mobile,
@@ -104,12 +136,19 @@ export async function applyAhlCrmLeadToContacts(
     ownerEmail: payload.assignedToEmail,
     prospectId: payload.leadUniqueId,
     leadNumber: payload.leadUniqueId,
+    businessPhoneNumberId: bpid,
   });
 
-  const { data: contacts } = await admin
+  // Alchemane: only touch that number's chats. AHL: keep legacy "any matching wa_id".
+  let contactQuery = admin
     .from("contacts")
-    .select("id, name, assigned_to, assigned_to_email")
+    .select("id, name, assigned_to, assigned_to_email, business_phone_number_id")
     .ilike("wa_id", `%${ten}`);
+  if (brand === "alchemane") {
+    contactQuery = contactQuery.eq("business_phone_number_id", ALCHEMANE_MESSAGING_BPID);
+  }
+
+  const { data: contacts } = await contactQuery;
 
   const list = (contacts ?? []) as Array<{
     id: string;
@@ -122,6 +161,8 @@ export async function applyAhlCrmLeadToContacts(
       updated: ensured ? 1 : 0,
       matchedIds: ensured ? [ensured.id] : [],
       ensuredAhlMessaging: !!ensured,
+      brand,
+      bpid,
     };
   }
 
@@ -152,7 +193,6 @@ export async function applyAhlCrmLeadToContacts(
       patch.assigned_at = new Date().toISOString();
     }
   } else if (ownerName) {
-    // Keep owner name even if we can't map to a team login yet.
     patch.lsq_owner_email = null;
   }
 
@@ -160,7 +200,13 @@ export async function applyAhlCrmLeadToContacts(
   const { error } = await admin.from("contacts").update(patch).in("id", ids);
   if (error) {
     console.error("[ahl-crm-sync] contact update failed:", error.message);
-    return { updated: 0, matchedIds: [], ensuredAhlMessaging: !!ensured };
+    return {
+      updated: 0,
+      matchedIds: [],
+      ensuredAhlMessaging: !!ensured,
+      brand,
+      bpid,
+    };
   }
 
   const clientName = String(payload.clientName ?? "").trim();
@@ -175,5 +221,13 @@ export async function applyAhlCrmLeadToContacts(
     updated: ids.length,
     matchedIds: ids,
     ensuredAhlMessaging: !!ensured,
+    brand,
+    bpid,
   };
 }
+
+/** Convenience: known AHL / Alchemane messaging BPIDs for diagnostics. */
+export const CRM_MESSAGING_BPIDS = {
+  ahl: AHL_MESSAGING_BPID,
+  alchemane: ALCHEMANE_MESSAGING_BPID,
+} as const;
