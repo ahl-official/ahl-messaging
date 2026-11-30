@@ -159,7 +159,7 @@ ${optionLine}`,
           { role: "user", content: text },
         ],
       });
-      const raw = resp.content?.trim() || "{}";
+      const raw = (resp.text || "").trim() || "{}";
       const parsed = JSON.parse(raw) as {
         name?: string | null;
         city?: string | null;
