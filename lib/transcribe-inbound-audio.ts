@@ -1,8 +1,9 @@
-// In-process Whisper for inbound WhatsApp voice notes.
+// In-process STT for inbound WhatsApp voice notes.
 // Called from the Meta webhook (no HTTP hop to localhost — that was
 // silently failing so media_url saved but transcript/kick never ran).
-// WhatsApp OGG/Opus is converted with ffmpeg → 16 kHz mono MP3 first so
-// Whisper accepts the file reliably and replies kick sooner.
+// Pipeline: WhatsApp OGG/Opus → ffmpeg (16 kHz mono MP3) → ElevenLabs
+// Scribe speech-to-text. OpenAI Whisper was dropped — API credits exhausted
+// and Scribe already powers assistant STT (better for Hinglish).
 
 import { createServiceRoleClient } from "@/lib/supabase/server";
 import { getCredential, requireCredential } from "@/lib/credentials";
@@ -12,7 +13,7 @@ export type TranscribeResult =
   | { ok: true; transcript: string; cached: boolean }
   | { ok: false; error: string; status?: number };
 
-/** Keep fire-and-forget Whisper work reachable after the webhook returns. */
+/** Keep fire-and-forget STT work reachable after the webhook returns. */
 const g = globalThis as typeof globalThis & {
   __oneinboxPendingTranscribe?: Set<Promise<unknown>>;
 };
@@ -23,8 +24,8 @@ export function trackPendingTranscribe(p: Promise<unknown>) {
 }
 
 /**
- * Download (or recover) audio for a message, ffmpeg→mp3, run Whisper, write
- * transcript+content, then kick trigger/AI with the spoken text.
+ * Download (or recover) audio for a message, ffmpeg→mp3, run ElevenLabs
+ * Scribe STT, write transcript+content, then kick trigger/AI with the text.
  */
 export async function transcribeInboundAudioMessage(
   messageId: string,
@@ -106,16 +107,19 @@ export async function transcribeInboundAudioMessage(
 
   let apiKey: string;
   try {
-    apiKey = await requireCredential("openai_api_key", "OpenAI API key");
+    apiKey = await requireCredential(
+      "elevenlabs_api_key",
+      "ElevenLabs API key",
+    );
   } catch (e) {
     return {
       ok: false,
-      error: e instanceof Error ? e.message : "OpenAI key missing",
+      error: e instanceof Error ? e.message : "ElevenLabs key missing",
       status: 500,
     };
   }
 
-  // ffmpeg: WhatsApp voice (ogg/opus) → compact mp3 Whisper likes.
+  // ffmpeg: WhatsApp voice (ogg/opus) → compact mp3 Scribe accepts reliably.
   const converted = await convertAudioForWhisper(buffer, mime);
   console.log(
     `[transcribe] ffmpeg converted=${converted.converted} bytes=${converted.buffer.length} mime=${converted.mime}`,
@@ -127,41 +131,35 @@ export async function transcribeInboundAudioMessage(
     new Blob([new Uint8Array(converted.buffer)], { type: converted.mime }),
     converted.filename,
   );
-  form.append("model", "whisper-1");
-  // Faster + more stable for short WA notes (en/hi mix still works well).
-  form.append("response_format", "json");
-  // Bias toward short WhatsApp replies (names, cities, booking intents).
-  form.append(
-    "prompt",
-    "WhatsApp voice note for a salon CRM. Transcribe clearly. May be English or Hinglish. Common words: Mumbai, Bangalore, Delhi, Hyderabad, Pune, book, call, appointment.",
-  );
+  form.append("model_id", "scribe_v1");
 
   let transcript = "";
   try {
-    const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    const res = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
       method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
+      headers: { "xi-api-key": apiKey },
       body: form,
-      // Short WA notes should finish well under this; fail fast to retry path.
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(45_000),
     });
     const raw = await res.text();
     if (!res.ok) {
       return {
         ok: false,
-        error: `Whisper HTTP ${res.status}: ${raw.slice(0, 300)}`,
+        error: `ElevenLabs Scribe HTTP ${res.status}: ${raw.slice(0, 300)}`,
         status: 502,
       };
     }
     try {
-      transcript = String((JSON.parse(raw) as { text?: string }).text ?? "").trim();
+      transcript = String(
+        (JSON.parse(raw) as { text?: string }).text ?? "",
+      ).trim();
     } catch {
       transcript = raw.trim();
     }
   } catch (e) {
     return {
       ok: false,
-      error: e instanceof Error ? e.message : "Whisper call failed",
+      error: e instanceof Error ? e.message : "ElevenLabs Scribe call failed",
       status: 502,
     };
   }
