@@ -899,6 +899,93 @@ function pickButton(node: NodeRow, text: string): string | null {
   return null;
 }
 
+/** True when freeform/voice is a real question — not a short button tap. */
+function looksLikeFreeformInquiry(text: string): boolean {
+  const t = (text || "").trim();
+  if (t.length < 12) return false;
+  if (t.split(/\s+/).length < 3) return false;
+  return /\b(want|wanted|inquire|enquiry|inquiry|looking|need|thinning|hairfall|hair fall|bald|extension|extensions|clip.?in|topper|wig|price|cost|kitna|charges?|consult|help|interested)\b/i.test(
+    t,
+  );
+}
+
+/**
+ * Map messy voice/typed replies onto a list option via keywords, or onto a
+ * "Need Help / Not Sure" fallback when present.
+ */
+function matchListOptionFromFreeform(
+  options: string[],
+  text: string,
+): string | null {
+  if (!options.length || !text.trim()) return null;
+  const bare = text.trim().toLowerCase();
+
+  const synonyms: Array<{ re: RegExp; hints: string[] }> = [
+    {
+      re: /\b(thinning|hair\s*fall|hairfall|bald|hair\s*loss|patch|system)\b/i,
+      hints: ["hair patch", "front hairline", "scalp micro", "transplant"],
+    },
+    {
+      re: /\b(permanent|keratin|bond|micro\s*ring|tape.?in)\b/i,
+      hints: ["permanent"],
+    },
+    {
+      re: /\b(clip.?in|clip on)\b/i,
+      hints: ["clip-in", "clip-on", "clip on"],
+    },
+    {
+      re: /\b(fringe|topper|toppers|volume|coverage)\b/i,
+      hints: ["fringe", "topper"],
+    },
+    {
+      re: /\b(servic(e|ing)|repair|maintain)\b/i,
+      hints: ["servicing", "service"],
+    },
+    {
+      re: /\b(smp|pigmentation|tattoo)\b/i,
+      hints: ["scalp micro", "smp", "pigmentation"],
+    },
+    {
+      re: /\b(transplant)\b/i,
+      hints: ["transplant"],
+    },
+  ];
+
+  for (const syn of synonyms) {
+    if (!syn.re.test(bare)) continue;
+    const hits = options.filter((o) => {
+      const opt = o.toLowerCase();
+      return syn.hints.some((h) => opt.includes(h));
+    });
+    if (hits.length === 1) return hits[0]!;
+    if (hits.length > 1) {
+      // Prefer the most specific (longest label) among hits
+      return [...hits].sort((a, b) => b.length - a.length)[0]!;
+    }
+  }
+
+  const help = options.find((o) =>
+    /need help|not sure|^other$|none of the above/i.test(o),
+  );
+  if (help && looksLikeFreeformInquiry(text)) return help;
+  return null;
+}
+
+function listOptionsFromNode(node: NodeRow): string[] {
+  const cfg = node.config ?? {};
+  if (Array.isArray(cfg.list_options) && cfg.list_options.length > 0) {
+    return cfg.list_options.map(String).filter(Boolean);
+  }
+  if (Array.isArray(cfg.buttons)) {
+    return cfg.buttons
+      .map((b: { label?: string } | string) =>
+        typeof b === "string" ? b : String(b?.label ?? ""),
+      )
+      .filter(Boolean);
+  }
+  return [];
+}
+
 /** Resolve the next node from `fromId`. `label` selects a branch edge; when
  *  null we take the unlabelled default out-edge, falling back to next_node_id. */
 function resolveNext(
@@ -1628,9 +1715,7 @@ async function resumeWaitingRun(
     }
 
     if (chosen == null) {
-      // Client typed something instead of tapping a button.
-      // IMPORTANT: always stay parked + reply. Returning false used to enqueue
-      // AI, which then aborted with "trigger flow waiting for reply" → silence.
+      // Client typed / voiced something instead of tapping a button.
       if (isExtraHelpMode) {
         await sendText(
           { contactId: base.contactId, waId: base.waId, bpid: base.bpid, contact: {}, vars: {} },
@@ -1638,42 +1723,72 @@ async function resumeWaitingRun(
         );
         return true;
       }
-      // Soft-capture a name-like freeform so it isn't lost while they re-pick.
+
       const free = String(base.inboundText ?? "").trim();
-      const nameLike = free.match(
-        /^(?:my name is|i am|i'm|this is|name is)\s+(.+)$/i,
-      );
-      if (nameLike?.[1]) {
-        const typed = nameLike[1].trim().slice(0, 80);
-        const { isPlausiblePersonName: okName } = await import(
-          "@/lib/intake-ai-extract"
-        );
-        if (okName(typed)) {
-          base.reply.user_name = typed;
-          base.reply.name = typed;
-          void admin
-            .from("contacts")
-            .update({ name: typed })
-            .eq("id", base.contactId);
+      const opts = listOptionsFromNode(node);
+
+      // Voice / freeform: map to a product option or "Need Help", else AI.
+      // Avoid the dead-end "Please tap one of the options" when they already
+      // said what they want (e.g. "inquire about hair thinning").
+      if (free && opts.length > 0) {
+        const soft = matchListOptionFromFreeform(opts, free);
+        if (soft) {
+          chosen = soft;
+          base.reply.product_hint = free.slice(0, 200);
+          if (/need help|not sure|other/i.test(soft)) {
+            base.reply.extra_query = free.slice(0, 400);
+          }
+          console.log(
+            `[trigger-engine] ask_list freeform/voice → "${soft}" from "${free.slice(0, 80)}"`,
+          );
+        } else if (looksLikeFreeformInquiry(free)) {
+          base.reply.extra_query = free.slice(0, 400);
+          base.reply.product_hint = free.slice(0, 200);
+          console.log(
+            `[trigger-engine] ask_list inquiry (no option) → release AI "${free.slice(0, 80)}"`,
+          );
+          await completeRunAndReleaseToAi(admin, run, base);
+          return true;
         }
       }
-      const remindMsg =
-        String(cfg.invalid_reply_message ?? "").trim() ||
-        "Please tap one of the options above to continue 🙂";
-      await sendText(
-        {
-          contactId: base.contactId,
-          waId: base.waId,
-          bpid: base.bpid,
-          contact: {},
-          vars: {},
-        },
-        remindMsg,
-      );
-      console.log(
-        `[trigger-engine] ask_list/button no match → remind (stay waiting) reply="${free.slice(0, 80)}"`,
-      );
-      return true;
+
+      if (chosen == null) {
+        // Soft-capture a name-like freeform so it isn't lost while they re-pick.
+        const nameLike = free.match(
+          /^(?:my name is|i am|i'm|this is|name is)\s+(.+)$/i,
+        );
+        if (nameLike?.[1]) {
+          const typed = nameLike[1].trim().slice(0, 80);
+          const { isPlausiblePersonName: okName } = await import(
+            "@/lib/intake-ai-extract"
+          );
+          if (okName(typed)) {
+            base.reply.user_name = typed;
+            base.reply.name = typed;
+            void admin
+              .from("contacts")
+              .update({ name: typed })
+              .eq("id", base.contactId);
+          }
+        }
+        const remindMsg =
+          String(cfg.invalid_reply_message ?? "").trim() ||
+          "Please tap one of the options above to continue 🙂";
+        await sendText(
+          {
+            contactId: base.contactId,
+            waId: base.waId,
+            bpid: base.bpid,
+            contact: {},
+            vars: {},
+          },
+          remindMsg,
+        );
+        console.log(
+          `[trigger-engine] ask_list/button no match → remind (stay waiting) reply="${free.slice(0, 80)}"`,
+        );
+        return true;
+      }
     }
     label = chosen;
     const vn = String(cfg.var_name ?? "").trim();
