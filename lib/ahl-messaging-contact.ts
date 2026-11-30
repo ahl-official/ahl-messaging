@@ -2,7 +2,7 @@
 // number so Task 2 drips can enroll CRM leads that never messaged that line.
 
 import { createServiceRoleClient } from "@/lib/supabase/server";
-import { resolveTeamMember } from "@/lib/ahl-crm-sync";
+import { resolveTeamMember } from "@/lib/resolve-team-member";
 
 /** Meta Cloud API phone_number_id for AHL Messaging (+91 73041 89059). */
 export const AHL_MESSAGING_BPID =

@@ -5,7 +5,7 @@
 
 import { createServiceRoleClient } from "@/lib/supabase/server";
 import type { LsqLeadView } from "@/lib/lsq";
-import { resolveTeamMember } from "@/lib/ahl-crm-sync";
+import { resolveTeamMember } from "@/lib/resolve-team-member";
 
 type Admin = ReturnType<typeof createServiceRoleClient>;
 
