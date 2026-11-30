@@ -76,6 +76,28 @@ export function normalizePersonName(raw: string | null | undefined): string | nu
   return titleCaseName(t);
 }
 
+/** Bot prompts / client questions that must never become contacts.name. */
+export function looksLikeQuestionOrBotPrompt(
+  raw: string | null | undefined,
+): boolean {
+  const t = (raw ?? "").trim().replace(/\s+/g, " ");
+  if (!t) return false;
+  if (/[?]/.test(t)) return true;
+  if (
+    /^(where|what|which|when|why|how|who|kahan|kya|kaun|kab|kaise)\b/i.test(t)
+  ) {
+    return true;
+  }
+  if (
+    /\b(where are you|tell me more|located|location|address|which city|what (is|are|city)|how much|kitna|charge|price|may i (please )?have your name|nice to meet you)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /** Reject greetings / CTWA openers / questions that must never become contacts.name. */
 export function isPlausiblePersonName(raw: string | null | undefined): boolean {
   const t = (raw ?? "").trim().replace(/\s+/g, " ");
@@ -84,16 +106,10 @@ export function isPlausiblePersonName(raw: string | null | undefined): boolean {
   if (/^https?:\/\//i.test(t)) return false;
   if (/\b(utm_|fbclid|gclid|ctwa)/i.test(t)) return false;
   if (/[?=&#]/.test(t) && t.includes("=")) return false;
-  // Questions / bot copy leaked as "names"
-  if (/[?]/.test(t)) return false;
-  if (
-    /\b(where are you|tell me more|located|what (is|are)|how much|kitna|charge|price)\b/i.test(
-      t,
-    )
-  ) {
-    return false;
-  }
+  if (looksLikeQuestionOrBotPrompt(t)) return false;
   if (GREETING_ONLY.test(t)) return false;
+  // Filler / non-names
+  if (/^(hmm+|umm+|huh+|ok+|okay|idk|n\/?a|none|test)$/i.test(t)) return false;
   // Still starts/ends with greeting filler → not a clean name yet
   if (GREETING_PREFIX.test(t + " ")) return false;
   if (TRAILING_FILLER.test(" " + t)) return false;
@@ -101,11 +117,16 @@ export function isPlausiblePersonName(raw: string | null | undefined): boolean {
   if (/\b(here|speaking)$/i.test(t)) return false;
   if (/\b(from|near)\b/i.test(t)) return false;
 
-  // Must look like a short person name (1–4 words, letters)
+  // Must look like a short person name (1–3 words preferred; max 4)
   if (!/^[A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F\s.'-]{0,50}$/.test(t)) {
     return false;
   }
-  if (t.split(/\s+/).length > 4) return false;
+  const words = t.split(/\s+/);
+  if (words.length > 3) return false;
+  // "Which City" / "Are You" style leftovers
+  if (words.some((w) => /^(which|where|what|your|you|are|is|the|a|an)$/i.test(w))) {
+    return false;
+  }
   const letters = (t.match(/[A-Za-z\u0900-\u097F]/g) ?? []).join("");
   return letters.length >= 2;
 }
@@ -242,6 +263,7 @@ Rules:
 - name = person's given name ONLY (e.g. "Hello Jayshree here" → "Jayshree"). Title Case.
 - Strip greetings/fillers: Hello/Hi/Hey/Namaste, "my name is", trailing "here"/"speaking".
 - NEVER treat greetings alone as a name: Hi, Hii, Ha, Hey, Hello, Yes, Ok, Thanks, Tell me more → name=null.
+- NEVER treat questions/bot copy as a name: "Where are you located", "Which city", "What is your name" → name=null.
 - city = city/area/region only (e.g. Mumbai, Andhra Pradesh). Title Case. Not a full sentence.
 - If the message is only a city while we asked for name, name=null and put city in city.
 - If the message is only a name while we asked for city, city=null.

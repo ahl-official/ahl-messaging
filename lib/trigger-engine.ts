@@ -1369,8 +1369,27 @@ async function resumeWaitingRun(
       extractIntakeFields,
       isPlausiblePersonName,
       normalizePersonName,
+      looksLikeQuestionOrBotPrompt,
     } = await import("@/lib/intake-ai-extract");
     const alchemaneIntake = isAlchemaneBpid(base.bpid);
+
+    const nameAskInvalidReply = (inbound: string, fallback: string) => {
+      const t = inbound.trim();
+      if (/\b(where|located|location|address|kahan)\b/i.test(t)) {
+        return alchemaneIntake
+          ? "We are Alchemane Hair Extensions (Mumbai). May I please have your name so we can continue?"
+          : "We are based in Mumbai, Khar West. May I please have your name so we can continue?";
+      }
+      if (looksLikeQuestionOrBotPrompt(t)) {
+        return (
+          fallback ||
+          "Please share just your name (for example: Priya) so we can continue."
+        );
+      }
+      return (
+        fallback || "Please tell us your name to proceed further."
+      );
+    };
 
     if (node.node_type === "ask_text" && cfg.remind_on_invalid) {
       const isAudioReply =
@@ -1398,6 +1417,15 @@ async function resumeWaitingRun(
           focus,
         });
         if (!extracted.okForFocus) {
+          const fallback =
+            String(cfg.invalid_reply_message ?? "").trim() ||
+            (focus === "name"
+              ? "Please tell us your name to proceed further."
+              : "Which city or area are you in?");
+          const msg =
+            focus === "name"
+              ? nameAskInvalidReply(base.inboundText, fallback)
+              : extracted.clarifyingQuestion || fallback;
           await sendText(
             {
               contactId: base.contactId,
@@ -1406,11 +1434,7 @@ async function resumeWaitingRun(
               contact: {},
               vars: {},
             },
-            extracted.clarifyingQuestion ||
-              String(cfg.invalid_reply_message ?? "").trim() ||
-              (focus === "name"
-                ? "Please tell us your name to proceed further."
-                : "Which city or area are you in?"),
+            msg,
           );
           return true;
         }
@@ -1438,11 +1462,16 @@ async function resumeWaitingRun(
           : null;
         const ok = nameAsk ? okText && Boolean(cleanedName) : okText;
         if (!ok) {
-          const remindMsg =
-            String(cfg.invalid_reply_message ?? "").trim() ||
-            (isLongFormAskVar(vnEarly)
-              ? "Please share a short description to continue."
-              : "Please tell us your name to proceed further.");
+          const remindMsg = nameAsk
+            ? nameAskInvalidReply(
+                base.inboundText,
+                String(cfg.invalid_reply_message ?? "").trim() ||
+                  "Please tell us your name to proceed further.",
+              )
+            : String(cfg.invalid_reply_message ?? "").trim() ||
+              (isLongFormAskVar(vnEarly)
+                ? "Please share a short description to continue."
+                : "Please tell us your name to proceed further.");
           await sendText(
             {
               contactId: base.contactId,
@@ -1473,8 +1502,11 @@ async function resumeWaitingRun(
             contact: {},
             vars: {},
           },
-          String(cfg.invalid_reply_message ?? "").trim() ||
-            "Please tell us your name to proceed further.",
+          nameAskInvalidReply(
+            base.inboundText,
+            String(cfg.invalid_reply_message ?? "").trim() ||
+              "Please tell us your name to proceed further.",
+          ),
         );
         return true;
       }
