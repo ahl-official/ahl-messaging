@@ -23,6 +23,8 @@ const ENV_MAP: Record<string, string> = {
   // rotating the API key.
   elevenlabs_api_key:            "ELEVENLABS_API_KEY",
   elevenlabs_voice_id:           "ELEVENLABS_VOICE_ID",
+  // Groq Whisper — inbound WhatsApp voice-note transcription (free tier).
+  groq_api_key:                  "GROQ_API_KEY",
   // Razorpay drives the Payment Links feature in the chat composer.
   // key_id + key_secret are issued in the Razorpay dashboard. webhook
   // secret is set on the webhook config and is what we verify the

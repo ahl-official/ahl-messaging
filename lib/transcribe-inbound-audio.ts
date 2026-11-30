@@ -1,13 +1,16 @@
 // In-process STT for inbound WhatsApp voice notes.
 // Called from the Meta webhook (no HTTP hop to localhost — that was
 // silently failing so media_url saved but transcript/kick never ran).
-// Pipeline: WhatsApp OGG/Opus → ffmpeg (16 kHz mono MP3) → ElevenLabs
-// Scribe speech-to-text. OpenAI Whisper was dropped — API credits exhausted
-// and Scribe already powers assistant STT (better for Hinglish).
+// Pipeline: WhatsApp OGG/Opus → ffmpeg (16 kHz mono MP3) → Groq Whisper
+// (whisper-large-v3-turbo). OpenAI Whisper was dropped (no credits);
+// Groq free tier covers short WA notes.
 
 import { createServiceRoleClient } from "@/lib/supabase/server";
 import { getCredential, requireCredential } from "@/lib/credentials";
 import { convertAudioForWhisper } from "@/lib/ffmpeg-convert";
+
+const GROQ_WHISPER_MODEL =
+  (process.env.GROQ_WHISPER_MODEL || "").trim() || "whisper-large-v3-turbo";
 
 export type TranscribeResult =
   | { ok: true; transcript: string; cached: boolean }
@@ -24,8 +27,8 @@ export function trackPendingTranscribe(p: Promise<unknown>) {
 }
 
 /**
- * Download (or recover) audio for a message, ffmpeg→mp3, run ElevenLabs
- * Scribe STT, write transcript+content, then kick trigger/AI with the text.
+ * Download (or recover) audio for a message, ffmpeg→mp3, run Groq Whisper,
+ * write transcript+content, then kick trigger/AI with the spoken text.
  */
 export async function transcribeInboundAudioMessage(
   messageId: string,
@@ -107,22 +110,19 @@ export async function transcribeInboundAudioMessage(
 
   let apiKey: string;
   try {
-    apiKey = await requireCredential(
-      "elevenlabs_api_key",
-      "ElevenLabs API key",
-    );
+    apiKey = await requireCredential("groq_api_key", "Groq API key");
   } catch (e) {
     return {
       ok: false,
-      error: e instanceof Error ? e.message : "ElevenLabs key missing",
+      error: e instanceof Error ? e.message : "Groq API key missing",
       status: 500,
     };
   }
 
-  // ffmpeg: WhatsApp voice (ogg/opus) → compact mp3 Scribe accepts reliably.
+  // ffmpeg: WhatsApp voice (ogg/opus) → compact mp3 Whisper accepts reliably.
   const converted = await convertAudioForWhisper(buffer, mime);
   console.log(
-    `[transcribe] ffmpeg converted=${converted.converted} bytes=${converted.buffer.length} mime=${converted.mime}`,
+    `[transcribe] ffmpeg converted=${converted.converted} bytes=${converted.buffer.length} mime=${converted.mime} model=${GROQ_WHISPER_MODEL}`,
   );
 
   const form = new FormData();
@@ -131,21 +131,29 @@ export async function transcribeInboundAudioMessage(
     new Blob([new Uint8Array(converted.buffer)], { type: converted.mime }),
     converted.filename,
   );
-  form.append("model_id", "scribe_v1");
+  form.append("model", GROQ_WHISPER_MODEL);
+  form.append("response_format", "json");
+  form.append(
+    "prompt",
+    "WhatsApp voice note for a salon CRM. Transcribe clearly. May be English or Hinglish. Common words: Mumbai, Bangalore, Delhi, Hyderabad, Pune, book, call, appointment, extensions.",
+  );
 
   let transcript = "";
   try {
-    const res = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
-      method: "POST",
-      headers: { "xi-api-key": apiKey },
-      body: form,
-      signal: AbortSignal.timeout(45_000),
-    });
+    const res = await fetch(
+      "https://api.groq.com/openai/v1/audio/transcriptions",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: form,
+        signal: AbortSignal.timeout(45_000),
+      },
+    );
     const raw = await res.text();
     if (!res.ok) {
       return {
         ok: false,
-        error: `ElevenLabs Scribe HTTP ${res.status}: ${raw.slice(0, 300)}`,
+        error: `Groq Whisper HTTP ${res.status}: ${raw.slice(0, 300)}`,
         status: 502,
       };
     }
@@ -159,7 +167,7 @@ export async function transcribeInboundAudioMessage(
   } catch (e) {
     return {
       ok: false,
-      error: e instanceof Error ? e.message : "ElevenLabs Scribe call failed",
+      error: e instanceof Error ? e.message : "Groq Whisper call failed",
       status: 502,
     };
   }
