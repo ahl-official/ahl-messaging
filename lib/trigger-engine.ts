@@ -1590,14 +1590,8 @@ async function resumeWaitingRun(
 
     if (chosen == null) {
       // Client typed something instead of tapping a button.
-      const remindMsg = String(cfg.invalid_reply_message ?? "").trim();
-      if (cfg.remind_on_invalid && remindMsg) {
-        await sendText(
-          { contactId: base.contactId, waId: base.waId, bpid: base.bpid, contact: {}, vars: {} },
-          remindMsg,
-        );
-        return true; // handled — don't fall through to start a new flow
-      }
+      // IMPORTANT: always stay parked + reply. Returning false used to enqueue
+      // AI, which then aborted with "trigger flow waiting for reply" → silence.
       if (isExtraHelpMode) {
         await sendText(
           { contactId: base.contactId, waId: base.waId, bpid: base.bpid, contact: {}, vars: {} },
@@ -1605,7 +1599,39 @@ async function resumeWaitingRun(
         );
         return true;
       }
-      return false;
+      // Soft-capture a name-like freeform so it isn't lost while they re-pick.
+      const free = String(base.inboundText ?? "").trim();
+      const nameLike = free.match(
+        /^(?:my name is|i am|i'm|this is|name is)\s+(.+)$/i,
+      );
+      if (nameLike?.[1]) {
+        const typed = nameLike[1].trim().slice(0, 80);
+        if (typed.length >= 2) {
+          base.reply.user_name = typed;
+          base.reply.name = typed;
+          void admin
+            .from("contacts")
+            .update({ name: typed })
+            .eq("id", base.contactId);
+        }
+      }
+      const remindMsg =
+        String(cfg.invalid_reply_message ?? "").trim() ||
+        "Please tap one of the options above to continue 🙂";
+      await sendText(
+        {
+          contactId: base.contactId,
+          waId: base.waId,
+          bpid: base.bpid,
+          contact: {},
+          vars: {},
+        },
+        remindMsg,
+      );
+      console.log(
+        `[trigger-engine] ask_list/button no match → remind (stay waiting) reply="${free.slice(0, 80)}"`,
+      );
+      return true;
     }
     label = chosen;
     const vn = String(cfg.var_name ?? "").trim();
