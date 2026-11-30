@@ -23,7 +23,7 @@ interface TranscriptResp {
 }
 
 /** Proxy/auth failures often return HTML — avoid "Unexpected token '<'". */
-async function safeJson<T extends Record<string, unknown>>(
+async function safeJson<T extends object>(
   res: Response,
 ): Promise<T & { error?: string }> {
   let body = "";
