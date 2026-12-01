@@ -63,19 +63,23 @@ export const TASK2_LEAK_TEMPLATES: Task2TemplateDef[] = [
   },
 
   // ─── 2) Booked but did not come ──────────────────────────────────────
+  // D1/D3 are UTILITY (appointment reschedule) to avoid Meta 131049
+  // marketing per-user caps. D7/D14 stay MARKETING (nurture copy).
   {
-    name: "ahl_noshow_d1_a_reschedule",
-    label: "No-show Day1 — Reschedule",
+    name: "ahl_noshow_d1_u_reschedule",
+    label: "No-show Day1 — Reschedule (Utility)",
     group: "booked_noshow",
-    body: "Hi {{1}}, we noticed you couldn't attend your scheduled consultation at American Hairline. Would you like to reschedule? Please share two preferred slots, and {{2}} will help you confirm.",
+    category: "UTILITY",
+    body: "Hi {{1}}, our records show you were unable to attend your scheduled consultation appointment at American Hairline. Reply RESCHEDULE to book a new appointment time, or CALL ME to speak with {{2}} from our team.",
     examples: ["Rahul", "Mehjabeen"],
     buttons: qr("RESCHEDULE", "CALL ME", "NOT NOW"),
   },
   {
-    name: "ahl_noshow_d3_b_reminder",
-    label: "No-show Day3 — Reminder",
+    name: "ahl_noshow_d3_u_reminder",
+    label: "No-show Day3 — Reminder (Utility)",
     group: "booked_noshow",
-    body: "Hi {{1}}, just checking if you would like to reschedule your missed consultation. Please share your preferred date, and our team will help you arrange a new appointment.",
+    category: "UTILITY",
+    body: "Hi {{1}}, this is a follow-up regarding your missed consultation appointment at American Hairline. Reply YES to reschedule, or reply PREFERRED DATE with a date and our team will confirm a new appointment.",
     examples: ["Rahul"],
     buttons: qr("YES", "PREFERRED DATE", "STOP"),
   },
@@ -131,6 +135,19 @@ export const TASK2_LEAK_TEMPLATES: Task2TemplateDef[] = [
   },
 ];
 
+/** Legacy marketing noshow D1/D3 — kept for inbox preview of past sends. */
+const TASK2_LEGACY_TEMPLATE_BODIES: Record<string, string> = {
+  ahl_noshow_d1_a_reschedule:
+    "Hi {{1}}, we noticed you couldn't attend your scheduled consultation at American Hairline. Would you like to reschedule? Please share two preferred slots, and {{2}} will help you confirm.",
+  ahl_noshow_d3_b_reminder:
+    "Hi {{1}}, just checking if you would like to reschedule your missed consultation. Please share your preferred date, and our team will help you arrange a new appointment.",
+};
+
+const TASK2_LEGACY_TEMPLATE_BUTTONS: Record<string, Task2QuickReply[]> = {
+  ahl_noshow_d1_a_reschedule: qr("RESCHEDULE", "CALL ME", "NOT NOW"),
+  ahl_noshow_d3_b_reminder: qr("YES", "PREFERRED DATE", "STOP"),
+};
+
 export const TASK2_TWO_VAR_TEMPLATE_NAMES: ReadonlySet<string> = new Set(
   TASK2_LEAK_TEMPLATES.filter((t) => t.examples.length >= 2).map((t) => t.name),
 );
@@ -140,4 +157,63 @@ export function task2TemplatesByGroup(
 ): Task2TemplateDef[] {
   if (!group || group === "all") return TASK2_LEAK_TEMPLATES;
   return TASK2_LEAK_TEMPLATES.filter((t) => t.group === group);
+}
+
+export function findTask2TemplateBody(templateName: string | null | undefined): string | null {
+  const name = String(templateName ?? "").trim();
+  if (!name) return null;
+  const live = TASK2_LEAK_TEMPLATES.find((t) => t.name === name);
+  if (live) return live.body;
+  return TASK2_LEGACY_TEMPLATE_BODIES[name] ?? null;
+}
+
+export function findTask2TemplateButtons(
+  templateName: string | null | undefined,
+): Task2QuickReply[] {
+  const name = String(templateName ?? "").trim();
+  if (!name) return [];
+  const live = TASK2_LEAK_TEMPLATES.find((t) => t.name === name);
+  if (live) return live.buttons;
+  return TASK2_LEGACY_TEMPLATE_BUTTONS[name] ?? [];
+}
+
+/** Fill {{1}}/{{2}} (and name/agent aliases) in any template body string. */
+export function fillTemplateVars(
+  body: string,
+  displayName?: string | null,
+  agentName?: string | null,
+): string {
+  return body.replace(/\{\{\s*([\w-]+)\s*\}\}/g, (_m, k: string) => {
+    if (k === "name" || k === "1") return displayName?.trim() || "there";
+    if (k === "agent" || k === "2") return agentName?.trim() || "our team";
+    return "";
+  });
+}
+
+/** Fill {{1}}/{{2}} (and name/agent aliases) for inbox + drip logging. */
+export function renderTask2TemplateContent(
+  templateName: string | null | undefined,
+  displayName?: string | null,
+  agentName?: string | null,
+): string | null {
+  const body = findTask2TemplateBody(templateName);
+  if (!body) return null;
+  return fillTemplateVars(body, displayName, agentName);
+}
+
+/** True when stored message content is just the template name (old drip logs). */
+export function looksLikeTemplateNameOnly(
+  content: string | null | undefined,
+  templateName?: string | null,
+): boolean {
+  const raw = String(content ?? "").trim();
+  if (!raw) return true;
+  const name = String(templateName ?? "").trim();
+  if (name && (raw === name || raw === `[retry] ${name}` || raw === `[template: ${name}]`)) {
+    return true;
+  }
+  if (/^\[retry\]\s+[a-z0-9_]+$/i.test(raw)) return true;
+  if (/^\[template:\s*[a-z0-9_]+\s*\]$/i.test(raw)) return true;
+  if (/^[a-z][a-z0-9_]{6,}$/i.test(raw) && raw.includes("_")) return true;
+  return false;
 }

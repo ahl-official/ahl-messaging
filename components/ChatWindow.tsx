@@ -1722,6 +1722,9 @@ export function ChatWindow({
                             onReply={handleReplyTo}
                             contactImported={contact.imported ?? false}
                             businessNumberName={businessNumberLabel(businessNumber)}
+                            contactDisplayName={
+                              contact.name || contact.profile_name || null
+                            }
                           />
                         ) : item.kind === "note" ? (
                           <NoteBubble

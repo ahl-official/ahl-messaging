@@ -18,7 +18,12 @@ import {
   AHL_MESSAGING_BPID,
   ensureAhlMessagingContact,
 } from "@/lib/ahl-messaging-contact";
-import { TASK2_TWO_VAR_TEMPLATE_NAMES } from "@/lib/task2-leak-templates";
+import {
+  findTask2TemplateBody,
+  findTask2TemplateButtons,
+  renderTask2TemplateContent,
+  TASK2_TWO_VAR_TEMPLATE_NAMES,
+} from "@/lib/task2-leak-templates";
 import { resolveAssigneeFromContact } from "@/lib/booking-auto-task";
 
 /** Pilot owner filter. Default Mehjabeen; set DRIP_PILOT_OWNER=* to enroll all. */
@@ -351,6 +356,97 @@ async function resolveAgentName(
   return "your counsellor";
 }
 
+/**
+ * On every CRM stage push: stop active runs whose drip stage set no longer
+ * includes the lead's current stage (e.g. Warm Qualified drip → Booked).
+ * Runs immediately on webhook — not only when the next delayed send is due.
+ */
+async function stopActiveDripsForLeadStageChange(
+  admin: ReturnType<typeof createServiceRoleClient>,
+  lead: ParsedLsqLead,
+  stageNorm: string,
+): Promise<number> {
+  const contactIds = new Set<string>();
+  if (lead.prospect_id) {
+    const { data } = await admin
+      .from("contacts")
+      .select("id")
+      .eq("lsq_prospect_id", lead.prospect_id);
+    for (const r of data ?? []) contactIds.add(r.id as string);
+  }
+  if (lead.mobile) {
+    const last10 = lead.mobile.slice(-10);
+    const { data } = await admin
+      .from("contacts")
+      .select("id")
+      .ilike("wa_id", `%${last10}`);
+    for (const r of data ?? []) contactIds.add(r.id as string);
+  }
+  if (contactIds.size === 0) return 0;
+
+  const { data: runs } = await admin
+    .from("drip_runs")
+    .select("id, drip_id, enrolled_stage")
+    .in("contact_id", [...contactIds])
+    .eq("status", "active");
+  if (!runs?.length) return 0;
+
+  const dripIds = [...new Set(runs.map((r) => r.drip_id as string))];
+  let dripRows: DripRow[] = [];
+  {
+    const withStages = await admin
+      .from("drip_campaigns")
+      .select("id, trigger_stage, trigger_stages")
+      .in("id", dripIds);
+    if (
+      withStages.error &&
+      /trigger_stages/i.test(withStages.error.message || "")
+    ) {
+      const base = await admin
+        .from("drip_campaigns")
+        .select("id, trigger_stage")
+        .in("id", dripIds);
+      dripRows = (base.data ?? []) as DripRow[];
+    } else {
+      dripRows = (withStages.data ?? []) as DripRow[];
+    }
+  }
+  const dripById = new Map(dripRows.map((d) => [d.id, d]));
+
+  const stopIds: string[] = [];
+  for (const run of runs) {
+    const drip = dripById.get(run.drip_id as string);
+    if (!drip) {
+      stopIds.push(run.id as string);
+      continue;
+    }
+    const allowed = dripStageSet(drip);
+    // Prefer drip stage set; also stop if enrolled_stage no longer matches
+    // current CRM stage when the drip has no stage config (legacy).
+    if (allowed.size > 0) {
+      if (!allowed.has(stageNorm)) stopIds.push(run.id as string);
+    } else {
+      const enrolled = norm(run.enrolled_stage as string | null);
+      if (enrolled && enrolled !== stageNorm) stopIds.push(run.id as string);
+    }
+  }
+  if (stopIds.length === 0) return 0;
+
+  const { error } = await admin
+    .from("drip_runs")
+    .update({
+      status: "stopped",
+      stop_reason: "stage_changed",
+      updated_at: new Date().toISOString(),
+    })
+    .in("id", stopIds);
+  if (error) {
+    console.error("[drip] stop on stage change failed:", error.message);
+    return 0;
+  }
+  return stopIds.length;
+}
+
 // ---------------------------------------------------------------------------
 // Enrollment — called from the CRM webhook after the lead is mirrored.
 // ---------------------------------------------------------------------------
@@ -358,12 +454,20 @@ export async function enrollDripsForLead(lead: ParsedLsqLead): Promise<number> {
   const stage = norm(lead.stage);
   if (!stage) return 0;
 
+  const admin = createServiceRoleClient();
+
+  // Always stop mismatched runs on stage change (even if pilot blocks enroll).
+  const stopped = await stopActiveDripsForLeadStageChange(admin, lead, stage);
+  if (stopped > 0) {
+    console.log(
+      `[drip] stage_changed → stopped ${stopped} run(s) for ${lead.mobile ?? lead.prospect_id ?? "?"} now=${stage}`,
+    );
+  }
+
   // Stage matching on each drip decides who enrolls (Qualified ≠ Booked ≠ Visited).
   // Task 2 pilot: only the configured owner (default Mehjabeen; set
   // DRIP_PILOT_OWNER=Mantashaa for her pilot, or * for everyone).
   if (!ownerMatchesPilot(lead.owner_name)) return 0;
-
-  const admin = createServiceRoleClient();
 
   // Prefer trigger_stages; fall back if the column is absent on older DBs.
   let drips: DripRow[] | null = null;
@@ -440,6 +544,23 @@ export async function enrollDripsForLead(lead: ParsedLsqLead): Promise<number> {
   });
   if (matched.length === 0) return 0;
 
+  // First-step delay drives when each single-step "Day N" campaign may fire.
+  // Without this, every Day1/D3/D7/D14 enroll sets next_run_at=now and all
+  // templates blast in the same tick (seen on Ruchit / Lead 26632).
+  const matchedIds = matched.map((d) => d.id);
+  const { data: firstSteps } = await admin
+    .from("drip_steps")
+    .select("drip_id, delay_minutes, step_order")
+    .in("drip_id", matchedIds)
+    .eq("step_order", 1);
+  const firstDelayByDrip = new Map<string, number>();
+  for (const s of firstSteps ?? []) {
+    firstDelayByDrip.set(
+      s.drip_id as string,
+      Math.max(0, Number(s.delay_minutes) || 0),
+    );
+  }
+
   let enrolled = 0;
   for (const drip of matched as DripRow[]) {
     // Find the WhatsApp contact(s) on THIS drip's number that the lead maps to.
@@ -485,6 +606,8 @@ export async function enrollDripsForLead(lead: ParsedLsqLead): Promise<number> {
 
     if (byId.size === 0) continue;
 
+    const delayMin = firstDelayByDrip.get(drip.id) ?? 0;
+    const nextRunAt = new Date(Date.now() + delayMin * 60_000).toISOString();
     const rows = [...byId.entries()].map(([contactId, c]) => ({
       drip_id: drip.id,
       contact_id: contactId,
@@ -494,7 +617,7 @@ export async function enrollDripsForLead(lead: ParsedLsqLead): Promise<number> {
       enrolled_stage: lead.stage,
       status: "active",
       next_step_order: 1,
-      next_run_at: new Date().toISOString(),
+      next_run_at: nextRunAt,
     }));
     // onConflict (drip_id, contact_id) ignore — never double-enroll an active
     // or past run for the same contact (avoids re-firing on repeated pushes).
@@ -605,16 +728,36 @@ async function logDripSend(
   if (!run.contact_id) return;
   try {
     const isTpl = step.step_type === "template";
-    const content = isTpl
-      ? renderVars(step.template_name ?? "", run.display_name)
-      : renderVars(step.step_type === "magic" ? step.magic_prompt : step.text_body, run.display_name);
+    let content: string;
+    if (isTpl) {
+      const rawBody = findTask2TemplateBody(step.template_name);
+      const needsAgent =
+        (step.template_name && TWO_VAR_TEMPLATES.has(step.template_name)) ||
+        /\{\{\s*(2|agent)\s*\}\}/i.test(rawBody ?? "");
+      const agent = needsAgent ? await resolveAgentName(admin, run.contact_id) : null;
+      content =
+        renderTask2TemplateContent(step.template_name, run.display_name, agent) ??
+        `[template: ${step.template_name ?? "unknown"}]`;
+    } else {
+      content = renderVars(
+        step.step_type === "magic" ? step.magic_prompt : step.text_body,
+        run.display_name,
+      );
+    }
     const nowIso = new Date().toISOString();
+    const tplButtons = isTpl
+      ? findTask2TemplateButtons(step.template_name).map((b) => ({
+          type: b.type,
+          text: b.text,
+        }))
+      : [];
     await admin.from("messages").insert({
       contact_id: run.contact_id,
       wa_message_id: waMessageId,
       direction: "outbound",
       type: isTpl ? "template" : "text",
       template_name: isTpl ? step.template_name : null,
+      template_buttons: tplButtons.length ? tplButtons : null,
       content,
       status: "sent",
       timestamp: nowIso,

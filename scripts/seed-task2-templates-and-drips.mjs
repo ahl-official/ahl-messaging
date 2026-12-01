@@ -64,14 +64,16 @@ const TEMPLATES = [
     buttons: qr("YES", "LATER", "STOP"),
   },
   {
-    name: "ahl_noshow_d1_a_reschedule",
-    body: "Hi {{1}}, we noticed you couldn't attend your scheduled consultation at American Hairline. Would you like to reschedule? Please share two preferred slots, and {{2}} will help you confirm.",
+    name: "ahl_noshow_d1_u_reschedule",
+    category: "UTILITY",
+    body: "Hi {{1}}, our records show you were unable to attend your scheduled consultation appointment at American Hairline. Reply RESCHEDULE to book a new appointment time, or CALL ME to speak with {{2}} from our team.",
     examples: ["Rahul", "Mehjabeen"],
     buttons: qr("RESCHEDULE", "CALL ME", "NOT NOW"),
   },
   {
-    name: "ahl_noshow_d3_b_reminder",
-    body: "Hi {{1}}, just checking if you would like to reschedule your missed consultation. Please share your preferred date, and our team will help you arrange a new appointment.",
+    name: "ahl_noshow_d3_u_reminder",
+    category: "UTILITY",
+    body: "Hi {{1}}, this is a follow-up regarding your missed consultation appointment at American Hairline. Reply YES to reschedule, or reply PREFERRED DATE with a date and our team will confirm a new appointment.",
     examples: ["Rahul"],
     buttons: qr("YES", "PREFERRED DATE", "STOP"),
   },
@@ -119,8 +121,8 @@ const DRIPS = [
   { name: "AHL Task2 Qualified D3", stage: "Warm Lead", delay_minutes: 2 * DAY, template_name: "ahl_leak3_d3_b_reminder" },
   { name: "AHL Task2 Qualified D7", stage: "Warm Lead", delay_minutes: 6 * DAY, template_name: "ahl_leak3_d7_b2_objection" },
   { name: "AHL Task2 Qualified D14", stage: "Warm Lead", delay_minutes: 13 * DAY, template_name: "ahl_leak3_d14_d_final" },
-  { name: "AHL Task2 Noshow D1", stage: "Consultation Booked", delay_minutes: 0, template_name: "ahl_noshow_d1_a_reschedule" },
-  { name: "AHL Task2 Noshow D3", stage: "Consultation Booked", delay_minutes: 2 * DAY, template_name: "ahl_noshow_d3_b_reminder" },
+  { name: "AHL Task2 Noshow D1", stage: "Consultation Booked", delay_minutes: 0, template_name: "ahl_noshow_d1_u_reschedule" },
+  { name: "AHL Task2 Noshow D3", stage: "Consultation Booked", delay_minutes: 2 * DAY, template_name: "ahl_noshow_d3_u_reminder" },
   { name: "AHL Task2 Noshow D7", stage: "Consultation Booked", delay_minutes: 6 * DAY, template_name: "ahl_noshow_d7_b2_urgency" },
   { name: "AHL Task2 Noshow D14", stage: "Consultation Booked", delay_minutes: 13 * DAY, template_name: "ahl_noshow_d14_d_final" },
   { name: "AHL Task2 Visited D1", stage: "Consultation Visited", delay_minutes: 0, template_name: "ahl_visited_d1_a_followup" },
@@ -169,7 +171,9 @@ async function createTemplate(def, token, waba) {
     body: JSON.stringify({
       name: def.name,
       language: TEMPLATE_LANG,
-      category: "MARKETING",
+      category: def.category || "MARKETING",
+      // Prefer reject over silent MARKETING refile for UTILITY submits.
+      allow_category_change: def.category === "UTILITY" ? false : true,
       components,
     }),
   });

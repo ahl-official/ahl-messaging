@@ -22,9 +22,48 @@ import { isEphemeralWhatsAppMedia } from "@/lib/media-url";
 import type { Message } from "@/lib/types";
 import { renderWhatsAppMarkdown } from "@/lib/whatsapp-markdown";
 import { interaktTemplatePreview } from "@/lib/interakt-format";
+import {
+  fillTemplateVars,
+  findTask2TemplateButtons,
+  looksLikeTemplateNameOnly,
+  renderTask2TemplateContent,
+} from "@/lib/task2-leak-templates";
+import type { TemplateButton as TemplateButtonType } from "@/lib/types";
 import { MediaLightbox } from "@/components/MediaLightbox";
 import { AudioBubble } from "@/components/AudioBubble";
 import { useMemberName, useMembers } from "@/components/MembersContext";
+
+/** Prefer stored body; if drip logged only the template name, expand catalog copy. */
+function templateBubbleText(
+  message: Message,
+  contactDisplayName?: string | null,
+): string {
+  const preview = interaktTemplatePreview(message.content) || "";
+  let text = preview;
+  if (looksLikeTemplateNameOnly(preview, message.template_name)) {
+    const name =
+      message.template_name ||
+      preview.replace(/^\[retry\]\s+/i, "").replace(/^\[template:\s*|\s*\]$/gi, "");
+    text =
+      renderTask2TemplateContent(name, contactDisplayName, null) ||
+      preview ||
+      message.template_name ||
+      "Template message";
+  }
+  // Fill any leftover {{1}}/{{2}} so the bubble matches what WhatsApp showed.
+  return fillTemplateVars(text, contactDisplayName, null)
+    .replace(/ {2,}/g, " ")
+    .trim();
+}
+
+function templateBubbleButtons(message: Message): TemplateButtonType[] | null {
+  if (message.template_buttons && message.template_buttons.length > 0) {
+    return message.template_buttons;
+  }
+  const fromCatalog = findTask2TemplateButtons(message.template_name);
+  if (!fromCatalog.length) return null;
+  return fromCatalog.map((b) => ({ type: b.type, text: b.text }));
+}
 
 /** Parse any provider's "📍 <label> (lat,lng)" location content into pieces
  *  for a clickable map link. Returns null when there are no trailing coords
@@ -281,6 +320,7 @@ export function MessageBubble({
   onReply,
   contactImported,
   businessNumberName,
+  contactDisplayName,
 }: {
   message: Message;
   /** Optional — when set, a Reply hover-action appears on the bubble.
@@ -297,6 +337,8 @@ export function MessageBubble({
    *  phone — surfaces e.g. "Birjul Saini" instead of the generic
    *  "WhatsApp app on the linked phone". */
   businessNumberName?: string | null;
+  /** Lead name for filling {{1}} in template previews (matches WhatsApp send). */
+  contactDisplayName?: string | null;
 }) {
   const [previewing, setPreviewing] = useState(false);
   const isOut = message.direction === "outbound";
@@ -458,7 +500,7 @@ export function MessageBubble({
   // image (with brand frame), body, footer line, action buttons. Outbound
   // also shows a sender avatar with hover tooltip on the side.
   if (isTemplate) {
-    const buttons = message.template_buttons ?? null;
+    const buttons = templateBubbleButtons(message);
 
     const card = (
       <div
@@ -519,7 +561,9 @@ export function MessageBubble({
           <p
             className="whatsapp-md whitespace-pre-wrap break-words text-[13px] leading-relaxed text-gray-900"
             dangerouslySetInnerHTML={{
-              __html: renderWhatsAppMarkdown(interaktTemplatePreview(message.content) || ""),
+              __html: renderWhatsAppMarkdown(
+                templateBubbleText(message, contactDisplayName),
+              ),
             }}
           />
         </div>

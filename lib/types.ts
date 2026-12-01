@@ -120,6 +120,7 @@ export interface Message {
   business_phone_number_id?: string | null;
   timestamp: string;
   // Template-specific metadata (only set for type='template' outbound rows)
+  template_name?: string | null;
   template_footer?: string | null;
   template_buttons?: TemplateButton[] | null;
   // Audit — which agent sent this message (outbound only)

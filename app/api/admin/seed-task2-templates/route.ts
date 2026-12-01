@@ -74,10 +74,13 @@ async function createOne(
     });
   }
 
+  const category = def.category || "MARKETING";
   const payload = {
     name: def.name,
     language: def.language || TEMPLATE_LANG,
-    category: def.category || "MARKETING",
+    category,
+    // UTILITY: reject rather than auto-refile as MARKETING (keeps 131049 win honest).
+    allow_category_change: category === "UTILITY" ? false : true,
     components,
   };
 
