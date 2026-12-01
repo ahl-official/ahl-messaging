@@ -583,6 +583,20 @@ export async function enrollDripsForLead(lead: ParsedLsqLead): Promise<number> {
       for (const r of data ?? []) byId.set(r.id as string, { wa_id: r.wa_id as string, name: r.name as string | null });
     }
 
+    // Skip STOP / campaign opt-outs — never re-enroll after unsubscribe.
+    if (byId.size > 0) {
+      const waIds = [...new Set([...byId.values()].map((c) => c.wa_id))];
+      const { data: optOuts } = await admin
+        .from("campaign_unsubscribes")
+        .select("wa_id")
+        .eq("business_phone_number_id", drip.business_phone_number_id)
+        .in("wa_id", waIds);
+      const blocked = new Set((optOuts ?? []).map((o) => o.wa_id as string));
+      for (const [id, c] of [...byId.entries()]) {
+        if (blocked.has(c.wa_id)) byId.delete(id);
+      }
+    }
+
     // Task 2: CRM leads may never have messaged AHL Messaging. Create the
     // contact on that Meta number so drip templates can send from it.
     if (

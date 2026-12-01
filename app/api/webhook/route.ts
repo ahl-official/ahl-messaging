@@ -623,13 +623,34 @@ async function processWebhook(body: WAWebhookBody) {
             .eq("id", contact.id);
         }
 
+        // STOP / unsubscribe — handle BEFORE AI/triggers so template
+        // STOP buttons never get an offtopic bot reply (Naved 1 Dec).
+        const { isStopOptOutText, applyInboundStopOptOut } = await import(
+          "@/lib/opt-out"
+        );
+        const isStop = isStopOptOutText(inboundText);
+        if (isStop && businessPhoneNumberId && insertedRow) {
+          void applyInboundStopOptOut({
+            contactId: contact.id,
+            waId,
+            businessPhoneNumberId,
+            sendAck: true,
+          }).catch((e) => {
+            console.error(
+              "[webhook] STOP opt-out failed:",
+              e instanceof Error ? e.message : e,
+            );
+          });
+        }
+
         // Kick trigger flows AFTER attribution so n8n/Sheets get UTM on
         // the first hit. Audio waits for Whisper (transcribe route).
+        // Skip entirely on STOP — drip/campaign opt-out is enough.
         const isAudioMsg =
           msg.type === "audio" ||
           (msg.type as string) === "voice" ||
           (mediaMime ?? "").startsWith("audio/");
-        if (insertedRow && !isAudioMsg && businessPhoneNumberId) {
+        if (insertedRow && !isAudioMsg && businessPhoneNumberId && !isStop) {
           const { kickInboundAutomation } = await import("@/lib/kick-inbound-automation");
           void kickInboundAutomation({
             contactId: contact.id,
@@ -644,18 +665,6 @@ async function processWebhook(body: WAWebhookBody) {
               e instanceof Error ? e.message : e,
             );
           });
-        }
-
-        const isStop = /^(stop|unsubscribe|stop all|opt out|optout|unsub|band karo|rok do|stop kar)$/i.test(inboundText);
-        if (isStop && businessPhoneNumberId) {
-          await supabase.from("campaign_unsubscribes").upsert(
-            {
-              wa_id: waId,
-              business_phone_number_id: businessPhoneNumberId,
-              source: "stop_reply",
-            },
-            { onConflict: "wa_id,business_phone_number_id" },
-          );
         }
         // Find the most recent sent recipient row for this wa_id and
         // mark it replied. The narrow 7-day window keeps an old reply
