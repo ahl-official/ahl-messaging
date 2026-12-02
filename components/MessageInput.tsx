@@ -484,16 +484,17 @@ export function MessageInput({
                 onResult={setValue}
                 disabled={disabled || sending || freeformLocked}
               />
-              {/* Magic Message — sends a `magic_message` utility template
-                  (with dynamic text + image) to bypass the 24h window.
-                  Wiring TBD once the flow is confirmed. */}
-              <ComposerIconButton
-                icon={WandSparkles}
-                label="Magic Message"
-                disabled={disabled || sending}
-                onClick={onMagicMessage}
-                className="text-fuchsia-600 hover:bg-fuchsia-50 hover:text-fuchsia-700"
-              />
+              {/* Magic Message — Meta/Interakt only (parent omits handler on
+                  WAHA/Evolution). Utility template punches through 24h. */}
+              {onMagicMessage ? (
+                <ComposerIconButton
+                  icon={WandSparkles}
+                  label="Magic Message"
+                  disabled={disabled || sending}
+                  onClick={onMagicMessage}
+                  className="text-fuchsia-600 hover:bg-fuchsia-50 hover:text-fuchsia-700"
+                />
+              ) : null}
               {/* Date Align — booking. Only rendered when the operator has the
                   permission (parent passes the handler only then). */}
               {onDateAlign ? (
@@ -513,12 +514,11 @@ export function MessageInput({
               ) : (
                 <ComposerIconButton icon={CircleDollarSign} label="Attach" comingSoon />
               )}
-              {/* Voice note — Evolution numbers only (parent passes onSendVoice). */}
+              {/* Voice note — unofficial (WAHA/Evolution) only. */}
               {onSendVoice && !isNote ? (
                 <VoiceRecordButton disabled={disabled || freeformLocked} onRecorded={onSendVoice} />
               ) : null}
-              {/* Templates always available — they're the only way to message
-                  outside the 24-hour window. */}
+              {/* Templates — Meta/Interakt only (parent omits on unofficial). */}
               {onSendTemplate ? (
                 <TemplatePicker
                   disabled={disabled || sending}

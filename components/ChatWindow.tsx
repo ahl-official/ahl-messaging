@@ -1815,14 +1815,24 @@ export function ChatWindow({
         onSend={handleSend}
         onSaveNote={handleSaveNote}
         onSendRich={DEMO_MODE ? undefined : handleSendRich}
-        onSendTemplate={DEMO_MODE ? undefined : handleSendTemplate}
+        // Templates + Magic Message are Meta/Interakt only — hide on
+        // WAHA/Evolution chats so agents can't click a path that fails.
+        onSendTemplate={
+          DEMO_MODE || isUnofficialBpid(contact?.business_phone_number_id)
+            ? undefined
+            : handleSendTemplate
+        }
         onSendFile={DEMO_MODE ? undefined : handleSendFile}
         onSendVoice={
-          DEMO_MODE || !contact?.business_phone_number_id?.startsWith("evo:")
+          DEMO_MODE || !isUnofficialBpid(contact?.business_phone_number_id)
             ? undefined
             : handleSendVoice
         }
-        onMagicMessage={DEMO_MODE ? undefined : () => setMagicOpen(true)}
+        onMagicMessage={
+          DEMO_MODE || isUnofficialBpid(contact?.business_phone_number_id)
+            ? undefined
+            : () => setMagicOpen(true)
+        }
         onDateAlign={
           DEMO_MODE || !perms.can_align_dates ? undefined : () => setBookingOpen(true)
         }
