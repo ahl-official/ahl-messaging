@@ -36,7 +36,7 @@ interface BusinessNumber {
   display_phone_number: string | null;
   verified_name: string | null;
   nickname: string | null;
-  provider?: "meta" | "evolution" | null;
+  provider?: "meta" | "evolution" | "waha" | "interakt" | null;
   /** Per-user toggle — true when the operator has this number switched ON. */
   is_active?: boolean;
 }
