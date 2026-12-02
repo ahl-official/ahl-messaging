@@ -236,7 +236,7 @@ export async function POST(request: NextRequest) {
   // owner + internal-token callers bypass. Evolution/Interakt numbers branch
   // on providerRow below.
   interface ProviderRow {
-    provider: "meta" | "evolution" | "interakt";
+    provider: "meta" | "evolution" | "interakt" | "waha";
     evolution_instance_name: string | null;
     evolution_api_key: string | null;
     interakt_api_key: string | null;
@@ -268,16 +268,25 @@ export async function POST(request: NextRequest) {
     }
     providerRow = (providerRes.data as ProviderRow | null) ?? null;
   }
-  const isEvolution =
+  // Unofficial numbers: provider "waha" (current) or "evolution" (legacy).
+  // Must NOT fall through to Meta Graph — that caused Error #190 when
+  // phone_number_id was "waha:elma" with a Cloud system-user token.
+  const bpid = businessPhoneNumberId ?? "";
+  const isWahaNumber =
+    providerRow?.provider === "waha" || bpid.startsWith("waha:");
+  const isEvolutionNumber =
     providerRow?.provider === "evolution" &&
     !!providerRow?.evolution_instance_name &&
     !!providerRow?.evolution_api_key;
+  const isUnofficial =
+    (isWahaNumber || isEvolutionNumber) &&
+    !!providerRow?.evolution_instance_name;
   const isInterakt = providerRow?.provider === "interakt";
 
   // ---- Send ----
   let waMessageId: string | null = null;
   try {
-    if (isEvolution) {
+    if (isUnofficial) {
       if (kind === "template") {
         throw new Error(
           "Templates are not supported on unofficial numbers. Use a Meta API number for templates.",
@@ -290,10 +299,17 @@ export async function POST(request: NextRequest) {
         kind === "interactive" || kind === "list" ? interactiveFallbackText : payloadContent;
       const replyToWaMessageId = body.reply_to_wa_message_id ?? undefined;
 
-      // Detect WAHA instances — they use WAHA_SERVER_URL, not Evolution API
-      const wahaServerUrl = process.env.WAHA_SERVER_URL ?? "";
-      const wahaApiKey = process.env.WAHA_API_KEY ?? "";
-      const isWaha = !!wahaServerUrl && !!wahaApiKey;
+      const wahaServerUrl = (process.env.WAHA_SERVER_URL ?? "").trim();
+      const wahaApiKey = (process.env.WAHA_API_KEY ?? "").trim();
+      const wahaEnvReady = Boolean(wahaServerUrl && wahaApiKey);
+      // Prefer WAHA whenever this number is a WAHA session (or env is set
+      // for legacy evolution-labeled WAHA rows).
+      const isWaha = isWahaNumber || wahaEnvReady;
+      if (isWahaNumber && !wahaEnvReady) {
+        throw new Error(
+          "WAHA number configured but WAHA_SERVER_URL / WAHA_API_KEY are missing on the server.",
+        );
+      }
 
       if (isWaha) {
         const { wahaSendText, wahaSendImage, wahaSendFile, wahaSendVoice } =
