@@ -51,7 +51,12 @@ import { useMembers } from "@/components/MembersContext";
 import { DEMO_MODE, demoStore } from "@/lib/demo";
 import { loadCachedMessages, saveCachedMessages } from "@/lib/message-cache";
 import { playMessagePing } from "@/lib/notification";
-import { formatTimeLeft, getWindowState, WHATSAPP_WINDOW_HOURS } from "@/lib/whatsapp-window";
+import {
+  formatTimeLeft,
+  getWindowState,
+  isUnofficialBpid,
+  WHATSAPP_WINDOW_HOURS,
+} from "@/lib/whatsapp-window";
 
 interface Props {
   contact: Contact | null;
@@ -682,15 +687,12 @@ export function ChatWindow({
   const windowState = useMemo(() => {
     // `now` is in the dep list so this recomputes on every minute tick.
     void now;
-    // Evolution (Baileys) numbers don't have Meta's 24-hour customer-
-    // service window — Baileys lets you message any chat at any time,
-    // exactly like the WhatsApp app. Force the window-open state for
-    // evo:* contacts so the "Window closed — use Magic Message" banner
-    // + composer lock never fire on unofficial threads.
-    const isEvolutionContact =
-      typeof contact?.business_phone_number_id === "string" &&
-      contact.business_phone_number_id.startsWith("evo:");
-    if (isEvolutionContact) {
+    // Evolution / WAHA (Baileys) numbers don't have Meta's 24-hour
+    // customer-service window — free-form sends work anytime, like the
+    // WhatsApp app. Force window-open so the "Window closed — use Magic
+    // Message" banner + composer lock never fire (Magic Message is Meta
+    // templates only and cannot send on these lines).
+    if (isUnofficialBpid(contact?.business_phone_number_id)) {
       return {
         isOpen: true,
         neverOpened: false,

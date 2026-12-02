@@ -17,6 +17,7 @@ import {
   formatCallWindowLeft,
   type CallPermissionLike,
 } from "@/lib/whatsapp-call-window";
+import { isUnofficialBpid } from "@/lib/whatsapp-window";
 import { contactDisplayName } from "@/lib/types";
 import { startTelephonyCallWidget } from "@/components/TelephonyCallWidget";
 import { useMemberName } from "@/components/MembersContext";
@@ -338,16 +339,10 @@ function CallButton({ contact, windowOpen }: { contact: Contact; windowOpen: boo
   const [permLoaded, setPermLoaded] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  // Evolution (Baileys) numbers can't originate WhatsApp calls — the
-  // protocol itself doesn't expose call origination to linked devices.
-  // We mark the contact by the synthetic `evo:` prefix on its
-  // business_phone_number_id and hide the WhatsApp Call option for
-  // those contacts. Tata / Ozonetel are external dialers so they
-  // stay available regardless of provider.
-  const isEvolutionContact =
-    typeof contact.business_phone_number_id === "string" &&
-    contact.business_phone_number_id.startsWith("evo:");
-  const providers = isEvolutionContact
+  // Evolution / WAHA (Baileys) can't originate WhatsApp Cloud calls —
+  // hide the WhatsApp Call option. Tata / Ozonetel stay available.
+  const isUnofficialContact = isUnofficialBpid(contact.business_phone_number_id);
+  const providers = isUnofficialContact
     ? CALL_PROVIDERS.filter((p) => p.key !== "whatsapp")
     : CALL_PROVIDERS;
 
@@ -377,7 +372,7 @@ function CallButton({ contact, windowOpen }: { contact: Contact; windowOpen: boo
   // Fetch the calling-window state when the dropdown opens (WhatsApp-capable
   // contacts only — Evolution numbers can't place WhatsApp calls).
   useEffect(() => {
-    if (!open || isEvolutionContact || permLoaded || DEMO_MODE) return;
+    if (!open || isUnofficialContact || permLoaded || DEMO_MODE) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -399,7 +394,7 @@ function CallButton({ contact, windowOpen }: { contact: Contact; windowOpen: boo
     return () => {
       cancelled = true;
     };
-  }, [open, isEvolutionContact, permLoaded, contact.id]);
+  }, [open, isUnofficialContact, permLoaded, contact.id]);
 
   const callWindow = getCallWindowState(perm);
   const callWindowLeft = formatCallWindowLeft(callWindow);
@@ -529,7 +524,7 @@ function CallButton({ contact, windowOpen }: { contact: Contact; windowOpen: boo
           </div>
           {/* Calling window — WhatsApp calls need an explicit ~7-day call
               permission (separate from the 24h messaging window). */}
-          {!isEvolutionContact ? (
+          {!isUnofficialContact ? (
             <div className="border-b px-3 py-1.5 text-[11px] leading-snug">
               {!windowOpen ? (
                 <span className="text-amber-700">
@@ -596,7 +591,7 @@ function CallButton({ contact, windowOpen }: { contact: Contact; windowOpen: boo
           </ul>
           <div className="border-t bg-secondary/40 px-3 py-1.5 text-[10px] text-muted-foreground">
             {feedback ??
-              (isEvolutionContact
+              (isUnofficialContact
                 ? "Unofficial (Baileys) numbers can't place WhatsApp calls. Use Tata Tele or Ozonetel."
                 : "WhatsApp asks the user to grant permission first.")}
           </div>

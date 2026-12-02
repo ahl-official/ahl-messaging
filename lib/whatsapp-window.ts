@@ -13,6 +13,15 @@ export const WHATSAPP_WINDOW_MS = WHATSAPP_WINDOW_HOURS * 60 * 60 * 1000;
 // Show a "closing soon" warning when this many hours are left.
 export const WHATSAPP_WINDOW_WARN_HOURS = 4;
 
+/** Evolution / WAHA (Baileys) numbers have no Meta 24h customer-service
+ *  window — free-form sends work anytime, same as the WhatsApp app. */
+export function isUnofficialBpid(
+  bpid: string | null | undefined,
+): boolean {
+  if (!bpid) return false;
+  return bpid.startsWith("evo:") || bpid.startsWith("waha:");
+}
+
 export interface WindowState {
   /** True if the business can currently send free-form messages. */
   isOpen: boolean;

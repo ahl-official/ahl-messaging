@@ -309,12 +309,12 @@ function NewChatDialog({ onClose }: { onClose: () => void }) {
     (existingContact.status ?? "open") !== "closed" &&
     !!existingContact.last_message_at;
   // Channel the first message will use:
-  //   evolution           → "direct"  (unofficial, no window limit)
+  //   evolution / waha    → "direct"  (unofficial, no window limit)
   //   meta + window open   → "normal"  (free-form text)
   //   meta + window closed → "magic"   (magic_message template; incl. new)
   const sendMode: "direct" | "normal" | "magic" | null = !selected
     ? null
-    : selected.provider === "evolution"
+    : selected.provider === "evolution" || selected.provider === "waha"
       ? "direct"
       : windowOpen
         ? "normal"
