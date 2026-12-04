@@ -1,27 +1,25 @@
-// DELETE /api/messages/[id]
+// DELETE /api/messages/[id]?scope=me|everyone
 //
-// Soft-deletes the local row (sets deleted_at). The row stays so the
-// chat thread keeps its order; UI renders a "🗑 This message was
-// deleted" tombstone.
+// scope=me       — Delete for me: soft-delete locally only (inbox tombstone).
+// scope=everyone — Delete for everyone: revoke on Evolution/WAHA when
+//                  possible, then soft-delete locally. Meta Cloud API has
+//                  no revoke; we still soft-delete and return a warning.
 //
-// IMPORTANT: WhatsApp Cloud API does NOT support deleting sent
-// messages on the customer's phone — "delete for everyone" is a
-// WhatsApp client feature only. The message will keep showing on the
-// recipient's phone until Meta adds API support. We still attempt the
-// Meta call so the wiring is ready, but the failure is non-fatal and
-// the local soft-delete proceeds either way.
+// Soft-delete sets deleted_at; the row stays so thread order is preserved
+// and the UI renders a tombstone.
 
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient, createServiceRoleClient } from "@/lib/supabase/server";
 import { deleteSentMessage } from "@/lib/whatsapp";
 import { deleteMessage as evolutionDeleteMessage, waIdToJid } from "@/lib/evolution";
+import { wahaDeleteMessage } from "@/lib/waha";
 import { getCurrentEffectivePermissions } from "@/lib/permissions";
 import { numberAllowed } from "@/lib/permission-types";
 
 export const runtime = "nodejs";
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const supabase = await createServerClient();
@@ -33,6 +31,9 @@ export async function DELETE(
   const { id } = await params;
   if (!id) return NextResponse.json({ error: "message id required" }, { status: 400 });
 
+  const scopeParam = (request.nextUrl.searchParams.get("scope") || "everyone").toLowerCase();
+  const scope = scopeParam === "me" ? "me" : "everyone";
+
   const admin = createServiceRoleClient();
   const { data: msg } = await admin
     .from("messages")
@@ -42,20 +43,19 @@ export async function DELETE(
     .eq("id", id)
     .maybeSingle();
   if (!msg) return NextResponse.json({ error: "Message not found" }, { status: 404 });
-  if (msg.direction !== "outbound") {
+  if (msg.deleted_at) {
+    return NextResponse.json({ ok: true, already_deleted: true, scope });
+  }
+
+  // Delete for everyone is outbound-only (matches WhatsApp).
+  // Delete for me works on inbound or outbound.
+  if (scope === "everyone" && msg.direction !== "outbound") {
     return NextResponse.json(
-      { error: "Only your own messages can be deleted." },
+      { error: "Delete for everyone only works on your own messages." },
       { status: 400 },
     );
   }
-  if (msg.deleted_at) {
-    return NextResponse.json({ ok: true, already_deleted: true });
-  }
 
-  // Per-number gate — restricted teammates must not be able to soft-
-  // delete (or trigger delete-for-everyone on the upstream provider)
-  // for messages on a number outside their assigned scope. Owner
-  // bypasses.
   if (msg.business_phone_number_id) {
     const ctx = await getCurrentEffectivePermissions();
     if (
@@ -70,11 +70,9 @@ export async function DELETE(
     }
   }
 
-  // Try delete-for-everyone on the upstream provider. Failures are
-  // non-fatal — the operator clearly wanted it gone from the dashboard,
-  // so we soft-delete locally regardless and surface a warning.
   let providerWarning: string | null = null;
-  if (msg.wa_message_id) {
+
+  if (scope === "everyone" && msg.wa_message_id) {
     const { data: contact } = await admin
       .from("contacts")
       .select("wa_id")
@@ -86,12 +84,24 @@ export async function DELETE(
         .select("provider, evolution_instance_name, evolution_api_key")
         .eq("phone_number_id", msg.business_phone_number_id ?? "")
         .maybeSingle();
+
+      const bpid = msg.business_phone_number_id ?? "";
+      const isWaha =
+        providerRow?.provider === "waha" || bpid.startsWith("waha:");
       const isEvolution =
         providerRow?.provider === "evolution" &&
         !!providerRow?.evolution_instance_name &&
-        !!providerRow?.evolution_api_key;
+        !!providerRow?.evolution_api_key &&
+        !isWaha;
+
       try {
-        if (isEvolution) {
+        if (isWaha) {
+          const session =
+            providerRow?.evolution_instance_name ||
+            (bpid.startsWith("waha:") ? bpid.slice("waha:".length) : "");
+          if (!session) throw new Error("WAHA session not configured");
+          await wahaDeleteMessage(session, contact.wa_id, msg.wa_message_id);
+        } else if (isEvolution) {
           await evolutionDeleteMessage({
             instanceName: providerRow!.evolution_instance_name!,
             apiKey: providerRow!.evolution_api_key!,
@@ -124,6 +134,7 @@ export async function DELETE(
 
   return NextResponse.json({
     ok: true,
+    scope,
     message: updated,
     meta_warning: providerWarning,
   });

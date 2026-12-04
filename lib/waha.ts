@@ -324,6 +324,63 @@ export async function wahaMarkRead(
   }
 }
 
+function resolveWahaChatId(numberOrChatId: string, messageId: string): string {
+  const fromId = messageId.match(/^(?:true|false)_(.+@[^_]+)_(.+)$/);
+  if (fromId?.[1]) return fromId[1];
+  if (numberOrChatId.includes("@")) return numberOrChatId;
+  return toWahaChatId(numberOrChatId);
+}
+
+/**
+ * Delete / revoke a message (WAHA "delete for everyone" when within the
+ * WhatsApp window). Path must URL-encode `@` in chatId and messageId.
+ * Prefer chatId from the WAHA message id when it embeds one (`true_<jid>_…`).
+ */
+export async function wahaDeleteMessage(
+  session: string,
+  numberOrChatId: string,
+  messageId: string,
+): Promise<void> {
+  const chatId = resolveWahaChatId(numberOrChatId, messageId);
+  const encChat = encodeURIComponent(chatId);
+  const encMsg = encodeURIComponent(messageId);
+  const res = await wahaFetch(
+    `${getWahaBase()}/api/${encodeURIComponent(session)}/chats/${encChat}/messages/${encMsg}`,
+    { method: "DELETE" },
+  );
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(
+      `WAHA delete HTTP ${res.status}${body ? `: ${body.slice(0, 200)}` : ""}`,
+    );
+  }
+}
+
+/** Edit outbound text / caption within WhatsApp's edit window. */
+export async function wahaEditMessage(
+  session: string,
+  numberOrChatId: string,
+  messageId: string,
+  text: string,
+): Promise<void> {
+  const chatId = resolveWahaChatId(numberOrChatId, messageId);
+  const encChat = encodeURIComponent(chatId);
+  const encMsg = encodeURIComponent(messageId);
+  const res = await wahaFetch(
+    `${getWahaBase()}/api/${encodeURIComponent(session)}/chats/${encChat}/messages/${encMsg}`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ text, linkPreview: true }),
+    },
+  );
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(
+      `WAHA edit HTTP ${res.status}${body ? `: ${body.slice(0, 200)}` : ""}`,
+    );
+  }
+}
+
 // Health check
 export async function wahaHealth(): Promise<boolean> {
   try {

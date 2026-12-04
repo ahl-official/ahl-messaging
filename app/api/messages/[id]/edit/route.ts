@@ -16,6 +16,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient, createServiceRoleClient } from "@/lib/supabase/server";
 import { editTextMessage } from "@/lib/whatsapp";
 import { editMessage as evolutionEditMessage, waIdToJid } from "@/lib/evolution";
+import { wahaEditMessage } from "@/lib/waha";
 import { getCurrentEffectivePermissions } from "@/lib/permissions";
 import { numberAllowed } from "@/lib/permission-types";
 
@@ -132,13 +133,23 @@ export async function POST(
     .select("provider, evolution_instance_name, evolution_api_key")
     .eq("phone_number_id", msg.business_phone_number_id ?? "")
     .maybeSingle();
+  const bpid = msg.business_phone_number_id ?? "";
+  const isWaha =
+    providerRow?.provider === "waha" || bpid.startsWith("waha:");
   const isEvolution =
     providerRow?.provider === "evolution" &&
     !!providerRow?.evolution_instance_name &&
-    !!providerRow?.evolution_api_key;
+    !!providerRow?.evolution_api_key &&
+    !isWaha;
 
   try {
-    if (isEvolution) {
+    if (isWaha) {
+      const session =
+        providerRow?.evolution_instance_name ||
+        (bpid.startsWith("waha:") ? bpid.slice("waha:".length) : "");
+      if (!session) throw new Error("WAHA session not configured");
+      await wahaEditMessage(session, contact.wa_id, msg.wa_message_id, newText);
+    } else if (isEvolution) {
       await evolutionEditMessage({
         instanceName: providerRow!.evolution_instance_name!,
         apiKey: providerRow!.evolution_api_key!,
