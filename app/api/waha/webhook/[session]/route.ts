@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceRoleClient } from "@/lib/supabase/server";
+import {
+  extractWahaMessageId,
+  isWahaStatusUpgrade,
+  mapWahaAck,
+} from "@/lib/waha";
 
 // WAHA sends one message per webhook call, not arrays like Evolution
 // This handler normalises WAHA payloads and processes them
@@ -219,16 +224,57 @@ export async function POST(
         else msgType = "document";
       }
 
+      const resolvedMsgId = extractWahaMessageId(payload) || msgId;
+      const inboundAck = mapWahaAck(payload.ack, payload.ackName);
+      const initialStatus = fromMe
+        ? inboundAck && inboundAck !== "failed"
+          ? inboundAck
+          : "sent"
+        : null;
+
+      // Outbound echo from WAHA: if /api/send-message already inserted a
+      // row with wa_message_id=null (older bug / race), stitch the real
+      // id onto that row so later message.ack events can upgrade ticks.
+      if (fromMe && resolvedMsgId && body_text) {
+        const since = new Date(Date.now() - 5 * 60_000).toISOString();
+        const { data: orphan } = await supabase
+          .from("messages")
+          .select("id, status")
+          .eq("contact_id", contact.id)
+          .eq("direction", "outbound")
+          .is("wa_message_id", null)
+          .eq("content", body_text)
+          .gte("timestamp", since)
+          .order("timestamp", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (orphan?.id) {
+          const next =
+            initialStatus && isWahaStatusUpgrade(orphan.status, initialStatus)
+              ? initialStatus
+              : orphan.status || initialStatus || "sent";
+          await supabase
+            .from("messages")
+            .update({
+              wa_message_id: resolvedMsgId,
+              status: next,
+              raw_payload: payload,
+            })
+            .eq("id", orphan.id);
+          break;
+        }
+      }
+
       // Insert message
       await supabase.from("messages").upsert(
         {
-          wa_message_id: msgId,
+          wa_message_id: resolvedMsgId,
           contact_id: contact.id,
           business_phone_number_id: bpid,
           direction: fromMe ? "outbound" : "inbound",
           type: msgType,
           content: body_text || null,
-          status: fromMe ? "sent" : null,
+          status: initialStatus,
           timestamp: msgTimestamp,
           wa_id: contactWaId,
           sender_name: pushName || null,
@@ -271,25 +317,53 @@ export async function POST(
     }
 
     case "message.ack": {
-      // WAHA: { id, from, fromMe, ack, ackName }
-      // ack: 1=PENDING, 2=SERVER, 3=DELIVERY_ACK, 4=READ, 5=PLAYED
-      const msgId = payload.id as string;
-      const ack = payload.ack as number;
+      // WAHA docs: ERROR=-1, PENDING=0, SERVER=1, DEVICE=2, READ=3, PLAYED=4
+      // Prefer ackName; ints alone have drifted across engines.
+      const msgId = extractWahaMessageId(payload);
+      const newStatus = mapWahaAck(payload.ack, payload.ackName);
+      if (!msgId || !newStatus) break;
 
-      const statusMap: Record<number, string> = {
-        1: "sent",
-        2: "delivered",
-        3: "delivered",
-        4: "read",
-        5: "played",
-      };
+      const { data: existing } = await supabase
+        .from("messages")
+        .select("id, status, contact_id, timestamp")
+        .eq("wa_message_id", msgId)
+        .maybeSingle();
 
-      const newStatus = statusMap[ack] || "sent";
+      if (!existing) {
+        // Fallback: some engines ack with bare id (3EB0…) while we stored
+        // the full true_<jid>_<id> form — match on suffix.
+        const bare = msgId.includes("_") ? msgId.split("_").pop() : msgId;
+        if (!bare) break;
+        const { data: fuzzy } = await supabase
+          .from("messages")
+          .select("id, status, contact_id, timestamp, wa_message_id")
+          .like("wa_message_id", `%_${bare}`)
+          .order("timestamp", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (!fuzzy) break;
+        if (!isWahaStatusUpgrade(fuzzy.status, newStatus)) break;
+        await supabase
+          .from("messages")
+          .update({ status: newStatus })
+          .eq("id", fuzzy.id);
+        await maybeMirrorContactStatus(supabase, fuzzy.contact_id, fuzzy.timestamp, newStatus);
+        break;
+      }
+
+      if (!isWahaStatusUpgrade(existing.status, newStatus)) break;
 
       await supabase
         .from("messages")
         .update({ status: newStatus })
-        .eq("wa_message_id", msgId);
+        .eq("id", existing.id);
+
+      await maybeMirrorContactStatus(
+        supabase,
+        existing.contact_id,
+        existing.timestamp,
+        newStatus,
+      );
 
       break;
     }
@@ -315,4 +389,30 @@ export async function POST(
   }
 
   return NextResponse.json({ ok: true });
+}
+
+/** Keep contact-list ticks in sync when the latest outbound upgrades. */
+async function maybeMirrorContactStatus(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  contactId: string | null | undefined,
+  messageTimestamp: string | null | undefined,
+  status: string,
+): Promise<void> {
+  if (!contactId || !messageTimestamp) return;
+  const { data: contactRow } = await supabase
+    .from("contacts")
+    .select("id, last_message_at")
+    .eq("id", contactId)
+    .maybeSingle();
+  if (!contactRow?.last_message_at) return;
+  if (
+    new Date(contactRow.last_message_at).getTime() !==
+    new Date(messageTimestamp).getTime()
+  ) {
+    return;
+  }
+  await supabase
+    .from("contacts")
+    .update({ last_message_status: status })
+    .eq("id", contactId);
 }

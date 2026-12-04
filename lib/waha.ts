@@ -61,13 +61,94 @@ export function toWahaChatId(number: string): string {
   return `${clean}@c.us`;
 }
 
+/**
+ * Pull a stable WhatsApp message id out of a WAHA send/webhook payload.
+ * Engines disagree on shape: top-level `id`, `key.id`, or `_data.key.id`.
+ * Without this, outbound rows land with wa_message_id=null and stay on
+ * one tick forever because message.ack can't match them.
+ */
+export function extractWahaMessageId(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const p = payload as Record<string, unknown>;
+  const top = p.id;
+  if (typeof top === "string" && top.trim()) return top.trim();
+  if (top && typeof top === "object") {
+    const serialized = (top as { _serialized?: unknown })._serialized;
+    if (typeof serialized === "string" && serialized.trim()) return serialized.trim();
+  }
+  const key = p.key as { id?: unknown } | undefined;
+  if (typeof key?.id === "string" && key.id.trim()) return key.id.trim();
+  const data = p._data as { key?: { id?: unknown }; Info?: { Id?: unknown } } | undefined;
+  if (typeof data?.key?.id === "string" && data.key.id.trim()) return data.key.id.trim();
+  if (typeof data?.Info?.Id === "string" && data.Info.Id.trim()) return data.Info.Id.trim();
+  return null;
+}
+
+/**
+ * WAHA ack values (docs): ERROR=-1, PENDING=0, SERVER=1, DEVICE=2, READ=3, PLAYED=4.
+ * Prefer ackName when present — engines have shipped mismatched ints before.
+ */
+export function mapWahaAck(
+  ack: unknown,
+  ackName?: unknown,
+): "sent" | "delivered" | "read" | "failed" | null {
+  const name = typeof ackName === "string" ? ackName.toUpperCase() : "";
+  if (name === "ERROR") return "failed";
+  if (name === "PENDING" || name === "SERVER") return "sent";
+  if (name === "DEVICE" || name === "DELIVERY_ACK") return "delivered";
+  if (name === "READ" || name === "PLAYED") return "read";
+
+  const n = typeof ack === "number" ? ack : Number(ack);
+  if (!Number.isFinite(n)) return null;
+  if (n < 0) return "failed";
+  if (n <= 1) return "sent"; // 0=PENDING, 1=SERVER
+  if (n === 2) return "delivered"; // DEVICE
+  if (n >= 3) return "read"; // READ / PLAYED
+  return null;
+}
+
+const STATUS_RANK: Record<string, number> = {
+  failed: 0,
+  sent: 1,
+  delivered: 2,
+  read: 3,
+  played: 3,
+};
+
+/** Never downgrade ticks (e.g. late SERVER after DEVICE). */
+export function isWahaStatusUpgrade(
+  current: string | null | undefined,
+  next: string,
+): boolean {
+  const a = STATUS_RANK[current || ""] ?? -1;
+  const b = STATUS_RANK[next] ?? -1;
+  return b > a;
+}
+
+async function parseWahaSendResult(
+  res: Response,
+  label: string,
+): Promise<{ id: string } | null> {
+  if (!res.ok) {
+    console.error(`[WAHA] ${label} failed:`, res.status, await res.text());
+    return null;
+  }
+  const json = await res.json().catch(() => null);
+  const id = extractWahaMessageId(json);
+  if (!id) {
+    console.error(`[WAHA] ${label} ok but no message id:`, JSON.stringify(json)?.slice(0, 500));
+    return null;
+  }
+  return { id };
+}
+
 // Send text message
 export async function wahaSendText(
   session: string,
   number: string,
   text: string,
   replyToId?: string
-): Promise<{ id?: string } | null> {
+): Promise<{ id: string } | null> {
   try {
     const res = await wahaFetch(`${getWahaBase()}/api/sendText`, {
       method: "POST",
@@ -79,11 +160,7 @@ export async function wahaSendText(
         linkPreview: true,
       }),
     });
-    if (!res.ok) {
-      console.error("[WAHA] sendText failed:", res.status, await res.text());
-      return null;
-    }
-    return await res.json();
+    return await parseWahaSendResult(res, "sendText");
   } catch (err) {
     console.error("[WAHA] sendText error:", err);
     return null;
@@ -96,7 +173,7 @@ export async function wahaSendImage(
   number: string,
   imageUrl: string,
   caption?: string
-): Promise<{ id?: string } | null> {
+): Promise<{ id: string } | null> {
   try {
     const res = await wahaFetch(`${getWahaBase()}/api/sendImage`, {
       method: "POST",
@@ -107,8 +184,7 @@ export async function wahaSendImage(
         caption: caption || "",
       }),
     });
-    if (!res.ok) return null;
-    return await res.json();
+    return await parseWahaSendResult(res, "sendImage");
   } catch (err) {
     console.error("[WAHA] sendImage error:", err);
     return null;
@@ -121,7 +197,7 @@ export async function wahaSendFile(
   number: string,
   fileUrl: string,
   caption?: string
-): Promise<{ id?: string } | null> {
+): Promise<{ id: string } | null> {
   try {
     const res = await wahaFetch(`${getWahaBase()}/api/sendFile`, {
       method: "POST",
@@ -132,8 +208,7 @@ export async function wahaSendFile(
         caption: caption || "",
       }),
     });
-    if (!res.ok) return null;
-    return await res.json();
+    return await parseWahaSendResult(res, "sendFile");
   } catch (err) {
     console.error("[WAHA] sendFile error:", err);
     return null;
@@ -145,7 +220,7 @@ export async function wahaSendVoice(
   session: string,
   number: string,
   audioUrl: string
-): Promise<{ id?: string } | null> {
+): Promise<{ id: string } | null> {
   try {
     const res = await wahaFetch(`${getWahaBase()}/api/sendVoice`, {
       method: "POST",
@@ -155,8 +230,7 @@ export async function wahaSendVoice(
         file: { url: audioUrl },
       }),
     });
-    if (!res.ok) return null;
-    return await res.json();
+    return await parseWahaSendResult(res, "sendVoice");
   } catch (err) {
     console.error("[WAHA] sendVoice error:", err);
     return null;
