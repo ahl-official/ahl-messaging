@@ -11,13 +11,10 @@ import {
   History,
   Loader2,
   MapPin,
-  MoreVertical,
   Pencil,
   PhoneCall,
   Reply,
   RotateCcw,
-  Trash2,
-  UserX,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -938,33 +935,39 @@ function QuotedReplyInline({
 
 function FailedRetryButton({ messageId }: { messageId: string }) {
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   async function go() {
     setBusy(true);
+    setErr(null);
     try {
       const res = await fetch(`/api/messages/${messageId}/retry`, { method: "POST" });
       const j = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
-    } catch {
+      // Success → realtime/poll replaces the failed bubble.
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Retry failed");
       setBusy(false);
     }
   }
   return (
-    <button
-      type="button"
-      onClick={() => void go()}
-      disabled={busy}
-      title="Retry"
-      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-50"
-    >
-      {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}
-      Retry
-    </button>
+    <span className="inline-flex shrink-0 flex-col items-end gap-0.5">
+      <button
+        type="button"
+        onClick={() => void go()}
+        disabled={busy}
+        title={err || "Retry"}
+        className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-rose-800 hover:bg-rose-50 disabled:opacity-50"
+      >
+        {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}
+        Retry
+      </button>
+      {err ? <span className="max-w-[12rem] text-right text-[9px] text-rose-700">{err}</span> : null}
+    </span>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Floating hover-actions — WhatsApp-style: Reply, Retry (failed), Edit,
-// Delete for me, Delete for everyone (WAHA / Evolution).
+// Floating hover-actions — Reply, Retry (failed), Edit (unofficial).
 // ---------------------------------------------------------------------------
 function BubbleActions({
   message,
@@ -976,8 +979,7 @@ function BubbleActions({
   onReply: (msg: Message) => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [busy, setBusy] = useState<"me" | "everyone" | "retry" | null>(null);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const isUnofficial = isUnofficialBpid(message.business_phone_number_id);
@@ -991,13 +993,6 @@ function BubbleActions({
     !failed &&
     !!message.wa_message_id &&
     ageMin < 15;
-  const canDeleteEveryone =
-    isOut &&
-    isUnofficial &&
-    !message.deleted_at &&
-    !failed &&
-    !!message.wa_message_id;
-  const canDeleteMe = !message.deleted_at;
   const canRetry =
     isOut &&
     failed &&
@@ -1005,31 +1000,8 @@ function BubbleActions({
     (message.type === "text" ||
       ["image", "video", "audio", "document", "sticker"].includes(message.type));
 
-  async function deleteWithScope(scope: "me" | "everyone") {
-    setBusy(scope);
-    setErr(null);
-    try {
-      const res = await fetch(`/api/messages/${message.id}?scope=${scope}`, {
-        method: "DELETE",
-      });
-      const j = (await res.json()) as { error?: string; meta_warning?: string };
-      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
-      if (j.meta_warning && scope === "everyone") {
-        // Local tombstone still applied; surface provider note briefly.
-        setErr(j.meta_warning);
-        setTimeout(() => setMenuOpen(false), 1800);
-        return;
-      }
-      setMenuOpen(false);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Delete failed");
-    } finally {
-      setBusy(null);
-    }
-  }
-
   async function retryFailed() {
-    setBusy("retry");
+    setBusy(true);
     setErr(null);
     try {
       const res = await fetch(`/api/messages/${message.id}/retry`, {
@@ -1037,11 +1009,9 @@ function BubbleActions({
       });
       const j = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
-      setMenuOpen(false);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Retry failed");
-    } finally {
-      setBusy(null);
+      setBusy(false);
     }
   }
 
@@ -1050,7 +1020,6 @@ function BubbleActions({
       <div
         className={cn(
           "pointer-events-none absolute -top-3 z-10 inline-flex items-center gap-0.5 rounded-full border bg-card px-1 py-0.5 opacity-0 shadow-md ring-1 ring-black/5 transition group-hover:pointer-events-auto group-hover:opacity-100",
-          menuOpen && "pointer-events-auto opacity-100",
           isOut ? "right-2" : "left-2",
         )}
       >
@@ -1067,12 +1036,12 @@ function BubbleActions({
           <button
             type="button"
             onClick={() => void retryFailed()}
-            disabled={busy === "retry"}
-            title="Retry"
+            disabled={busy}
+            title={err || "Retry"}
             aria-label="Retry"
             className="inline-flex h-6 w-6 items-center justify-center rounded-full text-rose-700 transition hover:bg-rose-50 disabled:opacity-50"
           >
-            {busy === "retry" ? (
+            {busy ? (
               <Loader2 className="h-3 w-3 animate-spin" />
             ) : (
               <RotateCcw className="h-3 w-3" />
@@ -1090,92 +1059,15 @@ function BubbleActions({
             <Pencil className="h-3 w-3" />
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={() => {
-            setErr(null);
-            setMenuOpen((o) => !o);
-          }}
-          title="More"
-          aria-label="More actions"
-          aria-expanded={menuOpen}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-secondary hover:text-foreground"
-        >
-          <MoreVertical className="h-3 w-3" />
-        </button>
       </div>
-
-      {menuOpen ? (
+      {err ? (
         <div
-          role="menu"
           className={cn(
-            "absolute top-full z-30 mt-1 min-w-[11.5rem] overflow-hidden rounded-lg border bg-card py-1 text-[12px] shadow-xl ring-1 ring-black/5",
+            "absolute top-full z-20 mt-1 max-w-[14rem] rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] text-rose-800 shadow",
             isOut ? "right-0" : "left-0",
           )}
         >
-          {canRetry ? (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={!!busy}
-              onClick={() => void retryFailed()}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-rose-800 hover:bg-rose-50 disabled:opacity-50"
-            >
-              {busy === "retry" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RotateCcw className="h-3.5 w-3.5" />
-              )}
-              Retry
-            </button>
-          ) : null}
-          {canDeleteMe ? (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={!!busy}
-              onClick={() => void deleteWithScope("me")}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-foreground hover:bg-secondary disabled:opacity-50"
-            >
-              {busy === "me" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <UserX className="h-3.5 w-3.5" />
-              )}
-              Delete for me
-            </button>
-          ) : null}
-          {canDeleteEveryone ? (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={!!busy}
-              onClick={() => void deleteWithScope("everyone")}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-            >
-              {busy === "everyone" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Trash2 className="h-3.5 w-3.5" />
-              )}
-              Delete for everyone
-            </button>
-          ) : null}
-          {!canRetry && !canDeleteMe && !canDeleteEveryone ? (
-            <div className="px-3 py-2 text-muted-foreground">No actions</div>
-          ) : null}
-          {err ? (
-            <div className="border-t px-3 py-1.5 text-[10px] text-rose-700">{err}</div>
-          ) : null}
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => setMenuOpen(false)}
-            className="flex w-full items-center gap-2 border-t px-3 py-1.5 text-left text-[11px] text-muted-foreground hover:bg-secondary"
-          >
-            <X className="h-3 w-3" />
-            Cancel
-          </button>
+          {err}
         </div>
       ) : null}
 

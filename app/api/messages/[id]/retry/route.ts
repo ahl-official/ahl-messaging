@@ -120,13 +120,14 @@ export async function POST(
     );
   }
 
-  // Forward cookies so /api/send-message sees the same session.
+  // Always hit the local Node process over HTTP — never the public
+  // https origin. Using request.nextUrl.origin caused
+  // ERR_SSL_WRONG_VERSION_NUMBER behind nginx (HTTPS→HTTP mismatch).
   const origin =
-    request.nextUrl.origin ||
-    process.env.INTERNAL_TICK_BASE ||
+    (process.env.INTERNAL_TICK_BASE || "").trim() ||
     `http://127.0.0.1:${process.env.PORT || "3001"}`;
   const cookie = request.headers.get("cookie") || "";
-  const res = await fetch(`${origin}/api/send-message`, {
+  const res = await fetch(`${origin.replace(/\/$/, "")}/api/send-message`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
