@@ -323,7 +323,7 @@ export async function POST(request: NextRequest) {
           }
           const mime = mediaMime ?? body.media_mime ?? "";
           const caption = body.caption?.trim() || undefined;
-          let result: { id: string } | null = null;
+          let result: { id: string };
           if (body.media_kind === "image" || mime.startsWith("image/")) {
             result = await wahaSendImage(instance, number, mediaRef, caption);
           } else if (body.media_kind === "audio" || mime.startsWith("audio/")) {
@@ -331,7 +331,7 @@ export async function POST(request: NextRequest) {
           } else {
             result = await wahaSendFile(instance, number, mediaRef, caption);
           }
-          waMessageId = result?.id ?? null;
+          waMessageId = result.id;
         } else {
           const result = await wahaSendText(
             instance,
@@ -339,14 +339,7 @@ export async function POST(request: NextRequest) {
             sendText,
             replyToWaMessageId,
           );
-          waMessageId = result?.id ?? null;
-        }
-        // Without a WA id, message.ack can never upgrade ✓ → ✓✓, so treat
-        // a missing id the same as a failed send (don't fake "sent").
-        if (!waMessageId) {
-          throw new Error(
-            "WAHA accepted the send but returned no message id. Check the WAHA session / engine and retry.",
-          );
+          waMessageId = result.id;
         }
       } else {
         if (kind === "media") {

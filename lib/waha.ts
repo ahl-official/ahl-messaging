@@ -7,13 +7,14 @@ const getWahaBase = () =>
 const getWahaKey = () => process.env.WAHA_API_KEY || "";
 
 function wahaHeaders(): Record<string, string> {
-  return {
+  // Do NOT set Connection / Keep-Alive — Node's undici fetch rejects them
+  // with UND_ERR_INVALID_ARG in processHeader, and the send never reaches WAHA.
+  const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    "X-Api-Key": getWahaKey(),
-    // Node 20 undici keepalive can ECONNRESET on some VPS networks.
-    Connection: "close",
-    "Keep-Alive": "timeout=0",
   };
+  const key = getWahaKey().trim();
+  if (key) headers["X-Api-Key"] = key;
+  return headers;
 }
 
 function isConnReset(err: unknown): boolean {
@@ -22,11 +23,22 @@ function isConnReset(err: unknown): boolean {
   return (
     e.code === "ECONNRESET" ||
     e.cause?.code === "ECONNRESET" ||
-    /ECONNRESET/i.test(e.message ?? "")
+    /ECONNRESET|UND_ERR_SOCKET/i.test(e.message ?? "")
   );
 }
 
-/** fetch to WAHA with Connection: close + one ECONNRESET retry after 2s. */
+function errMessage(err: unknown): string {
+  if (err instanceof Error) {
+    const cause = (err as Error & { cause?: unknown }).cause;
+    if (cause instanceof Error && cause.message) {
+      return `${err.message}: ${cause.message}`;
+    }
+    return err.message;
+  }
+  return String(err);
+}
+
+/** fetch to WAHA with one ECONNRESET retry after 2s. */
 async function wahaFetch(
   url: string,
   init?: RequestInit,
@@ -47,10 +59,12 @@ async function wahaFetch(
         await new Promise((r) => setTimeout(r, 2_000));
         continue;
       }
-      throw err;
+      throw new Error(`WAHA request failed: ${errMessage(err)}`);
     }
   }
-  throw lastErr instanceof Error ? lastErr : new Error("WAHA fetch failed");
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error(`WAHA fetch failed: ${errMessage(lastErr)}`);
 }
 
 // Normalise phone number to WAHA chatId format
@@ -128,16 +142,24 @@ export function isWahaStatusUpgrade(
 async function parseWahaSendResult(
   res: Response,
   label: string,
-): Promise<{ id: string } | null> {
+): Promise<{ id: string }> {
   if (!res.ok) {
-    console.error(`[WAHA] ${label} failed:`, res.status, await res.text());
-    return null;
+    const body = await res.text().catch(() => "");
+    console.error(`[WAHA] ${label} failed:`, res.status, body.slice(0, 500));
+    throw new Error(
+      `WAHA ${label} HTTP ${res.status}${body ? `: ${body.slice(0, 200)}` : ""}`,
+    );
   }
   const json = await res.json().catch(() => null);
   const id = extractWahaMessageId(json);
   if (!id) {
-    console.error(`[WAHA] ${label} ok but no message id:`, JSON.stringify(json)?.slice(0, 500));
-    return null;
+    console.error(
+      `[WAHA] ${label} ok but no message id:`,
+      JSON.stringify(json)?.slice(0, 500),
+    );
+    throw new Error(
+      `WAHA ${label} returned no message id. Check the WAHA session / engine and retry.`,
+    );
   }
   return { id };
 }
@@ -148,23 +170,18 @@ export async function wahaSendText(
   number: string,
   text: string,
   replyToId?: string
-): Promise<{ id: string } | null> {
-  try {
-    const res = await wahaFetch(`${getWahaBase()}/api/sendText`, {
-      method: "POST",
-      body: JSON.stringify({
-        session,
-        chatId: toWahaChatId(number),
-        text,
-        reply_to: replyToId || null,
-        linkPreview: true,
-      }),
-    });
-    return await parseWahaSendResult(res, "sendText");
-  } catch (err) {
-    console.error("[WAHA] sendText error:", err);
-    return null;
-  }
+): Promise<{ id: string }> {
+  const res = await wahaFetch(`${getWahaBase()}/api/sendText`, {
+    method: "POST",
+    body: JSON.stringify({
+      session,
+      chatId: toWahaChatId(number),
+      text,
+      reply_to: replyToId || null,
+      linkPreview: true,
+    }),
+  });
+  return parseWahaSendResult(res, "sendText");
 }
 
 // Send image
@@ -173,22 +190,17 @@ export async function wahaSendImage(
   number: string,
   imageUrl: string,
   caption?: string
-): Promise<{ id: string } | null> {
-  try {
-    const res = await wahaFetch(`${getWahaBase()}/api/sendImage`, {
-      method: "POST",
-      body: JSON.stringify({
-        session,
-        chatId: toWahaChatId(number),
-        file: { url: imageUrl },
-        caption: caption || "",
-      }),
-    });
-    return await parseWahaSendResult(res, "sendImage");
-  } catch (err) {
-    console.error("[WAHA] sendImage error:", err);
-    return null;
-  }
+): Promise<{ id: string }> {
+  const res = await wahaFetch(`${getWahaBase()}/api/sendImage`, {
+    method: "POST",
+    body: JSON.stringify({
+      session,
+      chatId: toWahaChatId(number),
+      file: { url: imageUrl },
+      caption: caption || "",
+    }),
+  });
+  return parseWahaSendResult(res, "sendImage");
 }
 
 // Send file/document
@@ -197,22 +209,17 @@ export async function wahaSendFile(
   number: string,
   fileUrl: string,
   caption?: string
-): Promise<{ id: string } | null> {
-  try {
-    const res = await wahaFetch(`${getWahaBase()}/api/sendFile`, {
-      method: "POST",
-      body: JSON.stringify({
-        session,
-        chatId: toWahaChatId(number),
-        file: { url: fileUrl },
-        caption: caption || "",
-      }),
-    });
-    return await parseWahaSendResult(res, "sendFile");
-  } catch (err) {
-    console.error("[WAHA] sendFile error:", err);
-    return null;
-  }
+): Promise<{ id: string }> {
+  const res = await wahaFetch(`${getWahaBase()}/api/sendFile`, {
+    method: "POST",
+    body: JSON.stringify({
+      session,
+      chatId: toWahaChatId(number),
+      file: { url: fileUrl },
+      caption: caption || "",
+    }),
+  });
+  return parseWahaSendResult(res, "sendFile");
 }
 
 // Send voice note
@@ -220,21 +227,16 @@ export async function wahaSendVoice(
   session: string,
   number: string,
   audioUrl: string
-): Promise<{ id: string } | null> {
-  try {
-    const res = await wahaFetch(`${getWahaBase()}/api/sendVoice`, {
-      method: "POST",
-      body: JSON.stringify({
-        session,
-        chatId: toWahaChatId(number),
-        file: { url: audioUrl },
-      }),
-    });
-    return await parseWahaSendResult(res, "sendVoice");
-  } catch (err) {
-    console.error("[WAHA] sendVoice error:", err);
-    return null;
-  }
+): Promise<{ id: string }> {
+  const res = await wahaFetch(`${getWahaBase()}/api/sendVoice`, {
+    method: "POST",
+    body: JSON.stringify({
+      session,
+      chatId: toWahaChatId(number),
+      file: { url: audioUrl },
+    }),
+  });
+  return parseWahaSendResult(res, "sendVoice");
 }
 
 // Get session status
