@@ -506,7 +506,7 @@ export function MessageBubble({
     const card = (
       <div
         className={cn(
-          "max-w-[78%] overflow-hidden rounded-2xl bg-white shadow-sm ring-1",
+          "w-full overflow-hidden rounded-2xl bg-white shadow-sm ring-1",
           isOut ? "ring-primary/30 rounded-br-sm" : "ring-border rounded-bl-sm",
           failed && "ring-rose-300",
         )}
@@ -551,8 +551,8 @@ export function MessageBubble({
           </div>
         ) : null}
 
-        {/* Body */}
-        <div className="px-3.5 py-2.5">
+        {/* Body — always left-aligned like WhatsApp (not centered). */}
+        <div className="px-3.5 py-2.5 text-left">
           {/* Group messages — show who in the group sent it. */}
           {!isOut && message.sender_name ? (
             <p className="mb-0.5 text-[11px] font-semibold text-primary">
@@ -560,7 +560,7 @@ export function MessageBubble({
             </p>
           ) : null}
           <p
-            className="whatsapp-md whitespace-pre-wrap break-words text-[13px] leading-relaxed text-gray-900"
+            className="whatsapp-md whitespace-pre-wrap break-words text-left text-[13px] leading-relaxed text-gray-900"
             dangerouslySetInnerHTML={{
               __html: renderWhatsAppMarkdown(
                 templateBubbleText(message, contactDisplayName),
@@ -618,14 +618,25 @@ export function MessageBubble({
 
     return (
       <>
-        <div className={cn("group flex w-full items-end gap-2", isOut ? "justify-end" : "justify-start")}>
-          <div className="relative max-w-[80%]">
+        <div
+          className={cn(
+            "group flex w-full items-end gap-2",
+            isOut ? "justify-end" : "justify-start",
+          )}
+        >
+          {!isOut ? senderAvatar : null}
+          <div
+            className={cn(
+              "relative w-fit max-w-[min(80%,28rem)]",
+              isOut ? "ml-auto" : "mr-auto",
+            )}
+          >
             {onReply ? (
               <BubbleActions message={message} isOut={isOut} onReply={onReply} />
             ) : null}
             {card}
           </div>
-          {senderAvatar}
+          {isOut ? senderAvatar : null}
         </div>
 
         {previewing && resolveDisplayableMediaUrl(message) ? (
