@@ -7,6 +7,7 @@ import {
   sessionStartedCookieOptions,
 } from "@/lib/auth";
 import { withEmbedCookieOptions } from "@/lib/supabase/cookie-options";
+import { publicSupabaseUrl, supabaseFetch } from "@/lib/supabase/url";
 
 const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
 
@@ -25,7 +26,7 @@ async function getRoleForUser(userId: string): Promise<string | null> {
   if (!serviceKey) return null;
   try {
     const admin = createClient(
-      (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL)!,
+      process.env.SUPABASE_URL || publicSupabaseUrl(),
       serviceKey,
       { auth: { persistSession: false } },
     );
@@ -62,7 +63,7 @@ export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(
-    (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL)!,
+    publicSupabaseUrl(),
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
@@ -79,6 +80,7 @@ export async function updateSession(request: NextRequest) {
           );
         },
       },
+      global: { fetch: supabaseFetch },
     },
   );
 
@@ -87,6 +89,10 @@ export async function updateSession(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const { pathname } = request.nextUrl;
+  // Next can't forward a middleware redirect as a Server Action response
+  // ("failed to forward action response" / httpRedirectFetch). Let the
+  // action itself handle missing auth.
+  const isServerAction = request.headers.has("next-action");
   // Routes that should bounce logged-in users *back* to /dashboard.
   // /reset-password is excluded — Supabase creates a recovery session
   // when the user lands here from the email link, so a redirect would
@@ -156,14 +162,14 @@ export async function updateSession(request: NextRequest) {
     }
   }
 
-  if (!user && isProtected) {
+  if (!user && isProtected && !isServerAction) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", pathname);
     return NextResponse.redirect(url);
   }
 
-  if (user && isAuthRoute) {
+  if (user && isAuthRoute && !isServerAction) {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
     url.searchParams.delete("next");

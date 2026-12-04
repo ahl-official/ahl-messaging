@@ -11,8 +11,12 @@
 // Fire-and-forget: callers do `void broadcastInbox(...)`. It never throws and
 // times out fast so it can't delay the webhook's 200 ACK back to the provider.
 
-const SUPABASE_URL =
-  process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+// Prefer LAN Kong when set — broadcast has no auth cookies to mismatch.
+const SUPABASE_URL = (
+  process.env.SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  ""
+).replace(/\/$/, "");
 // Service role when available (prod), else the anon key — broadcasting to a
 // public topic needs no elevated privilege, and the anon key is always set,
 // so this works in every environment. Verified: the broadcast REST endpoint

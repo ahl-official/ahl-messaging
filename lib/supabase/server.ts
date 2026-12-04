@@ -2,10 +2,9 @@
 //   createServerClient()      -> per-request, reads/writes auth cookies (RLS-aware)
 //   createServiceRoleClient() -> bypasses RLS, server-only (webhook writes)
 //
-// Prefer SUPABASE_URL on the server when set — lets the VPS reach a
-// self-hosted Kong over the private/LAN IP (http://x.x.x.x:8000) when the
-// public https://supabase.… hostname times out (UND_ERR_CONNECT_TIMEOUT).
-// Browsers still use NEXT_PUBLIC_SUPABASE_URL.
+// Clients are always constructed with NEXT_PUBLIC_SUPABASE_URL so the auth
+// cookie name matches the browser. When SUPABASE_URL is set (LAN Kong),
+// supabaseFetch rewrites request hosts — see lib/supabase/url.ts.
 
 import { cookies } from "next/headers";
 import {
@@ -14,17 +13,16 @@ import {
 } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { withEmbedCookieOptions } from "@/lib/supabase/cookie-options";
-
-function serverSupabaseUrl(): string {
-  const internal = (process.env.SUPABASE_URL || "").trim();
-  const pub = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
-  return internal || pub;
-}
+import {
+  fetchSupabaseUrl,
+  publicSupabaseUrl,
+  supabaseFetch,
+} from "@/lib/supabase/url";
 
 export async function createServerClient() {
   const cookieStore = await cookies();
   return createSupabaseServerClient(
-    serverSupabaseUrl(),
+    publicSupabaseUrl(),
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
@@ -43,13 +41,15 @@ export async function createServerClient() {
           }
         },
       },
+      global: { fetch: supabaseFetch },
     },
   );
 }
 
 export function createServiceRoleClient() {
+  // Service role has no auth cookies — talk to Kong directly when overridden.
   return createClient(
-    serverSupabaseUrl(),
+    fetchSupabaseUrl(),
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { auth: { persistSession: false, autoRefreshToken: false } },
   );
