@@ -113,6 +113,30 @@ export async function POST(
       const rawData = payload._data as Record<string, unknown> | undefined;
       const info = rawData?.Info as Record<string, unknown> | undefined;
 
+      // Edit protocol frames must not become new bubbles — that looked like
+      // an "edit loop" in the inbox. Handle via message.edited instead.
+      const editedMessageId =
+        (payload.editedMessageId as string | undefined) ||
+        (typeof (rawData as { editedMessageId?: string } | undefined)
+          ?.editedMessageId === "string"
+          ? (rawData as { editedMessageId: string }).editedMessageId
+          : undefined);
+      const protocolType = (() => {
+        const msg = rawData?.message as Record<string, unknown> | undefined;
+        const proto = msg?.protocolMessage as Record<string, unknown> | undefined;
+        const t = proto?.type ?? (rawData as { secretEncType?: unknown } | undefined)?.secretEncType;
+        return typeof t === "string" ? t.toUpperCase() : typeof t === "number" ? String(t) : "";
+      })();
+      if (
+        editedMessageId ||
+        /MESSAGE_EDIT|EDIT/i.test(protocolType)
+      ) {
+        if (editedMessageId && body_text) {
+          await applyEditedBody(supabase, editedMessageId, body_text);
+        }
+        break;
+      }
+
       function extractPhone(jid: string | undefined): string {
         if (!jid) return "";
         return jid.replace(/@.*$/, "").replace(/\D/g, "");
@@ -283,6 +307,31 @@ export async function POST(
         { onConflict: "wa_message_id", ignoreDuplicates: true },
       );
 
+      // ignoreDuplicates skips updates — still bump ticks when WAHA
+      // re-echoes an outbound with a higher ack (helps blue ✓✓).
+      if (fromMe && resolvedMsgId && inboundAck && inboundAck !== "failed") {
+        const { data: existingOut } = await supabase
+          .from("messages")
+          .select("id, status, contact_id, timestamp")
+          .eq("wa_message_id", resolvedMsgId)
+          .maybeSingle();
+        if (
+          existingOut &&
+          isWahaStatusUpgrade(existingOut.status, inboundAck)
+        ) {
+          await supabase
+            .from("messages")
+            .update({ status: inboundAck })
+            .eq("id", existingOut.id);
+          await maybeMirrorContactStatus(
+            supabase,
+            existingOut.contact_id,
+            existingOut.timestamp,
+            inboundAck,
+          );
+        }
+      }
+
       // Trigger flows + AI — run immediately in-process.
       // Previously we only stamped automation_pending_at and waited for
       // the ~30s sweep, which made every WAHA flow reply feel delayed.
@@ -322,49 +371,23 @@ export async function POST(
       const msgId = extractWahaMessageId(payload);
       const newStatus = mapWahaAck(payload.ack, payload.ackName);
       if (!msgId || !newStatus) break;
+      await applyAckStatus(supabase, msgId, newStatus);
+      break;
+    }
 
-      const { data: existing } = await supabase
-        .from("messages")
-        .select("id, status, contact_id, timestamp")
-        .eq("wa_message_id", msgId)
-        .maybeSingle();
-
-      if (!existing) {
-        // Fallback: some engines ack with bare id (3EB0…) while we stored
-        // the full true_<jid>_<id> form — match on suffix.
-        const bare = msgId.includes("_") ? msgId.split("_").pop() : msgId;
-        if (!bare) break;
-        const { data: fuzzy } = await supabase
-          .from("messages")
-          .select("id, status, contact_id, timestamp, wa_message_id")
-          .like("wa_message_id", `%_${bare}`)
-          .order("timestamp", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (!fuzzy) break;
-        if (!isWahaStatusUpgrade(fuzzy.status, newStatus)) break;
-        await supabase
-          .from("messages")
-          .update({ status: newStatus })
-          .eq("id", fuzzy.id);
-        await maybeMirrorContactStatus(supabase, fuzzy.contact_id, fuzzy.timestamp, newStatus);
-        break;
+    case "message.edited": {
+      // payload.editedMessageId is usually the bare hex id; body/newBody is text.
+      const bare =
+        (payload.editedMessageId as string | undefined) ||
+        (payload.messageId as string | undefined) ||
+        null;
+      const newBody =
+        (payload.body as string | undefined) ||
+        (payload.newBody as string | undefined) ||
+        null;
+      if (bare && newBody) {
+        await applyEditedBody(supabase, bare, newBody);
       }
-
-      if (!isWahaStatusUpgrade(existing.status, newStatus)) break;
-
-      await supabase
-        .from("messages")
-        .update({ status: newStatus })
-        .eq("id", existing.id);
-
-      await maybeMirrorContactStatus(
-        supabase,
-        existing.contact_id,
-        existing.timestamp,
-        newStatus,
-      );
-
       break;
     }
 
@@ -415,4 +438,72 @@ async function maybeMirrorContactStatus(
     .from("contacts")
     .update({ last_message_status: status })
     .eq("id", contactId);
+}
+
+async function findMessageByWaId(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  msgId: string,
+): Promise<{
+  id: string;
+  status: string | null;
+  contact_id: string;
+  timestamp: string;
+  content: string | null;
+  original_content: string | null;
+} | null> {
+  const { data: exact } = await supabase
+    .from("messages")
+    .select("id, status, contact_id, timestamp, content, original_content")
+    .eq("wa_message_id", msgId)
+    .maybeSingle();
+  if (exact) return exact;
+
+  const bare = msgId.includes("_") ? msgId.split("_").pop() : msgId;
+  if (!bare) return null;
+  const { data: fuzzy } = await supabase
+    .from("messages")
+    .select("id, status, contact_id, timestamp, content, original_content, wa_message_id")
+    .like("wa_message_id", `%_${bare}`)
+    .order("timestamp", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return fuzzy ?? null;
+}
+
+async function applyAckStatus(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  msgId: string,
+  newStatus: string,
+): Promise<void> {
+  const existing = await findMessageByWaId(supabase, msgId);
+  if (!existing) return;
+  if (!isWahaStatusUpgrade(existing.status, newStatus)) return;
+  await supabase
+    .from("messages")
+    .update({ status: newStatus })
+    .eq("id", existing.id);
+  await maybeMirrorContactStatus(
+    supabase,
+    existing.contact_id,
+    existing.timestamp,
+    newStatus,
+  );
+}
+
+async function applyEditedBody(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  editedMessageId: string,
+  newBody: string,
+): Promise<void> {
+  const existing = await findMessageByWaId(supabase, editedMessageId);
+  if (!existing) return;
+  if ((existing.content || "") === newBody) return;
+  await supabase
+    .from("messages")
+    .update({
+      content: newBody,
+      edited_at: new Date().toISOString(),
+      original_content: existing.original_content ?? existing.content,
+    })
+    .eq("id", existing.id);
 }

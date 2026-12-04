@@ -1096,6 +1096,7 @@ function EditMessageDialog({
   const [err, setErr] = useState<string | null>(null);
 
   async function save() {
+    if (busy) return;
     const trimmed = text.trim();
     if (!trimmed) {
       setErr("Message can't be empty");
@@ -1113,11 +1114,23 @@ function EditMessageDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: trimmed }),
       });
-      const j = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(
+          j.error ||
+            (res.status === 502 || res.status === 504
+              ? "Edit timed out — check Supabase connectivity on the server."
+              : `HTTP ${res.status}`),
+        );
+      }
       onClose();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Edit failed");
+      const msg = e instanceof Error ? e.message : "Edit failed";
+      setErr(
+        /timeout|fetch failed|ConnectTimeout/i.test(msg)
+          ? "Server can't reach Supabase right now — try again in a moment."
+          : msg,
+      );
     } finally {
       setBusy(false);
     }

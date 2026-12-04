@@ -1,7 +1,11 @@
 // Server-side Supabase clients.
 //   createServerClient()      -> per-request, reads/writes auth cookies (RLS-aware)
 //   createServiceRoleClient() -> bypasses RLS, server-only (webhook writes)
-// Phase 2 will wire cookie handling fully; this stub keeps imports compiling.
+//
+// Prefer SUPABASE_URL on the server when set — lets the VPS reach a
+// self-hosted Kong over the private/LAN IP (http://x.x.x.x:8000) when the
+// public https://supabase.… hostname times out (UND_ERR_CONNECT_TIMEOUT).
+// Browsers still use NEXT_PUBLIC_SUPABASE_URL.
 
 import { cookies } from "next/headers";
 import {
@@ -11,10 +15,16 @@ import {
 import { createClient } from "@supabase/supabase-js";
 import { withEmbedCookieOptions } from "@/lib/supabase/cookie-options";
 
+function serverSupabaseUrl(): string {
+  const internal = (process.env.SUPABASE_URL || "").trim();
+  const pub = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
+  return internal || pub;
+}
+
 export async function createServerClient() {
   const cookieStore = await cookies();
   return createSupabaseServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    serverSupabaseUrl(),
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
@@ -39,7 +49,7 @@ export async function createServerClient() {
 
 export function createServiceRoleClient() {
   return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    serverSupabaseUrl(),
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { auth: { persistSession: false, autoRefreshToken: false } },
   );

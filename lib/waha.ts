@@ -286,6 +286,7 @@ export async function wahaSetWebhook(
                 "message",
                 "message.any",
                 "message.ack",
+                "message.edited",
                 "message.revoked",
                 "session.status",
               ],
