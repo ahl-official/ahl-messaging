@@ -716,7 +716,14 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
               .filter((n) => n.is_active)
               .map((n) => n.phone_number_id),
           );
-          if (!cancelled) setActiveNumberIds(next);
+          // Never replace a seeded set with an empty one — that blanks the
+          // whole inbox ("No contacts match your filters") while a selected
+          // chat stays open and looks "floating in the middle".
+          if (!cancelled) {
+            setActiveNumberIds((prev) =>
+              next.size > 0 ? next : prev && prev.size > 0 ? prev : next,
+            );
+          }
         }
       } catch {
         /* keep current set on error — better stale than empty */

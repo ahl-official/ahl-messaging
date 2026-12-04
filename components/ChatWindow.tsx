@@ -1674,13 +1674,15 @@ export function ChatWindow({
             React throws the old DOM nodes away and rebuilds from
             scratch — bulletproof against any stale-state edge case
             from the LSQ hook, fast-refresh, or HMR. */}
-        {/* min-h-full + justify-end: short threads stick to the bottom
-            (above the composer), like WhatsApp — not floating mid-pane. */}
+        {/* Spacer + min-h-full: short threads stick to the bottom above
+            the composer (WhatsApp-style), not floating mid-pane. */}
         <div
           ref={contentRef}
           key={`timeline-${contactId ?? "none"}-lsq-${lsqInChat ? "on" : "off"}`}
-          className="flex min-h-full flex-col justify-end space-y-3"
+          className="flex min-h-full flex-col"
         >
+          <div className="flex-1 grow" aria-hidden />
+          <div className="space-y-3">
           {loading ? (
             // No "Loading messages…" placeholder — cached chats already
             // painted instantly; for an uncached first-open we keep the
@@ -1748,6 +1750,7 @@ export function ChatWindow({
               </div>
             ))
           )}
+          </div>
         </div>
       </div>
 
