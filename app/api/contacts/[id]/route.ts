@@ -2,10 +2,13 @@
 //   mode=history → delete all messages for this contact, keep the contact row
 //   mode=contact → delete the contact entirely (cascades messages + notes + logs)
 //
-// PATCH  /api/contacts/[id]   body: { status?: 'open' | 'closed', lsq_stage?: string | null }
-//   Toggle open/closed and/or update the cached pipeline stage on the
-//   contact row. Any logged-in operator who can see the contact may
-//   update these fields.
+// PATCH  /api/contacts/[id]   body: {
+//   status?: 'open' | 'closed',
+//   lsq_stage?: string | null,
+//   is_flagged?: boolean,
+// }
+//   Toggle open/closed, pipeline stage, and/or follow-up flag.
+//   Any logged-in operator who can see the contact may update these.
 //
 // Owner-only DELETE. Logged to console for the audit trail. Used by the
 // Settings → Data page.
@@ -29,14 +32,22 @@ export async function PATCH(
   const { id } = await params;
   if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
 
-  let body: { status?: string; lsq_stage?: string | null };
+  let body: {
+    status?: string;
+    lsq_stage?: string | null;
+    is_flagged?: boolean;
+  };
   try {
-    body = (await request.json()) as { status?: string; lsq_stage?: string | null };
+    body = (await request.json()) as {
+      status?: string;
+      lsq_stage?: string | null;
+      is_flagged?: boolean;
+    };
   } catch {
     return NextResponse.json({ error: "Bad JSON" }, { status: 400 });
   }
 
-  const updates: Record<string, string | null> = {};
+  const updates: Record<string, string | boolean | null> = {};
 
   if (body.status !== undefined) {
     const status = body.status.trim();
@@ -61,6 +72,17 @@ export async function PATCH(
     }
   }
 
+  if (body.is_flagged !== undefined) {
+    if (typeof body.is_flagged !== "boolean") {
+      return NextResponse.json(
+        { error: "is_flagged must be a boolean" },
+        { status: 400 },
+      );
+    }
+    updates.is_flagged = body.is_flagged;
+    updates.flagged_at = body.is_flagged ? new Date().toISOString() : null;
+  }
+
   if (Object.keys(updates).length === 0) {
     return NextResponse.json({ error: "No valid fields to update" }, { status: 400 });
   }
@@ -70,7 +92,7 @@ export async function PATCH(
     .from("contacts")
     .update(updates)
     .eq("id", id)
-    .select("id, status, lsq_stage")
+    .select("id, status, lsq_stage, is_flagged, flagged_at")
     .maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   if (!data) return NextResponse.json({ error: "Contact not found" }, { status: 404 });
@@ -78,6 +100,8 @@ export async function PATCH(
     ok: true,
     status: data.status,
     lsq_stage: data.lsq_stage,
+    is_flagged: data.is_flagged,
+    flagged_at: data.flagged_at,
   });
 }
 

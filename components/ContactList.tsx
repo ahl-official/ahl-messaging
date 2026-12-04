@@ -11,6 +11,7 @@ import {
   ChevronUp,
   CornerDownLeft,
   Database,
+  Flag,
   LayoutGrid,
   Loader2,
   Search,
@@ -23,6 +24,7 @@ import { INBOX_TOPIC, INBOX_EVENT, type InboxBroadcast } from "@/lib/realtime-in
 import { interaktTemplatePreview } from "@/lib/interakt-format";
 import { subscribeAvatarChanged } from "@/lib/avatar-events";
 import { subscribeContactStatusChanged } from "@/lib/contact-status-events";
+import { subscribeContactFlagChanged } from "@/lib/contact-flag-events";
 import { cn } from "@/lib/utils";
 import { RelativeTime } from "@/components/RelativeTime";
 import { LabelChips, useLabels } from "@/components/LabelChips";
@@ -97,6 +99,7 @@ const ALL_CHIP_KEYS = [
   "Unassigned",
   "Unread",
   "Unreplied",
+  "Flagged",
   "OldFirst",
 ] as const;
 
@@ -367,9 +370,47 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
   // "Unreplied" — customer's last message was inbound and we haven't
   // replied yet. Used to triage patients who are still waiting.
   const [unrepliedOnly, setUnrepliedOnly] = useState(false);
+  // "Flagged" — operator marked the chat for follow-up.
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [flaggedContacts, setFlaggedContacts] = useState<Contact[] | null>(null);
+  const [flaggedLoading, setFlaggedLoading] = useState(false);
   // "Old → New" — sort the visible list oldest-last-message first (FIFO),
   // so the longest-waiting unreplied chats surface at the top.
   const [oldestFirst, setOldestFirst] = useState(false);
+
+  // Pull the full Flagged set when the chip is on (same page-walk as Unreplied).
+  useEffect(() => {
+    if (DEMO_MODE || !flaggedOnly) {
+      setFlaggedContacts(null);
+      setFlaggedLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setFlaggedLoading(true);
+    setFlaggedContacts([]);
+    (async () => {
+      const all: Contact[] = [];
+      for (let off = 0; off < 40000; off += 200) {
+        const res = await fetch(`/api/contacts?flagged=1&offset=${off}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) break;
+        const json = (await res.json()) as {
+          contacts?: Contact[];
+          hasMore?: boolean;
+        };
+        if (cancelled) return;
+        const batch = json.contacts ?? [];
+        all.push(...batch);
+        setFlaggedContacts([...all]);
+        if (!json.hasMore || batch.length === 0) break;
+      }
+      if (!cancelled) setFlaggedLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [flaggedOnly]);
 
   // Pull the full "Unreplied" set (last message inbound, any window) from the
   // server when the chip is on — walks pages like the stage fetch above so
@@ -915,6 +956,33 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
     });
   }, []);
 
+  // Flag toggle from the chat header — keep list + Flagged chip in sync.
+  useEffect(() => {
+    return subscribeContactFlagChanged(({ contactId, is_flagged, flagged_at }) => {
+      let snapshot: Contact | undefined;
+      setContacts((cur) => {
+        snapshot = cur.find((c) => c.id === contactId);
+        return cur.map((c) =>
+          c.id === contactId ? { ...c, is_flagged, flagged_at } : c,
+        );
+      });
+      setFlaggedContacts((cur) => {
+        if (!cur) return cur;
+        if (is_flagged) {
+          const existing = cur.find((c) => c.id === contactId);
+          if (existing) {
+            return cur.map((c) =>
+              c.id === contactId ? { ...c, is_flagged, flagged_at } : c,
+            );
+          }
+          if (!snapshot) return cur;
+          return [{ ...snapshot, is_flagged, flagged_at }, ...cur];
+        }
+        return cur.filter((c) => c.id !== contactId);
+      });
+    });
+  }, []);
+
   // Debounced server-search fallback. The sidebar pages 200 contacts
   // at a time; without this, typing a phone number that isn't in the
   // loaded slice returns "No contacts match" even though the row
@@ -1025,7 +1093,10 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
     // (every match, not just the loaded page). Demo mode has no server,
     // so it keeps filtering the local list client-side.
     let source: Contact[];
-    if (unrepliedOnly && !DEMO_MODE) {
+    if (flaggedOnly && !DEMO_MODE) {
+      const liveById = new Map(contacts.map((c) => [c.id, c]));
+      source = (flaggedContacts ?? []).map((c) => liveById.get(c.id) ?? c);
+    } else if (unrepliedOnly && !DEMO_MODE) {
       // Overlay the server-fetched unreplied set with the LIVE rows from the
       // loaded list (which carry realtime updates). The moment the agent
       // replies, the live row's last_message_direction flips to "outbound"
@@ -1128,6 +1199,11 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
         if (unrepliedOnly) {
           if (c.last_message_direction !== "inbound") return false;
         }
+        // Flagged — follow-up queue (server source already flagged-only;
+        // keep the predicate so live unflag drops the row immediately).
+        if (flaggedOnly) {
+          if (!c.is_flagged) return false;
+        }
         // CRM lead-stage filter — from the colour strip above the inbox.
         if (stageFilter) {
           if (
@@ -1179,13 +1255,13 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
     return oldestFirst
       ? [...out].sort((a, b) => new Date(a.last_message_at ?? 0).getTime() - new Date(b.last_message_at ?? 0).getTime())
       : out;
-  }, [contacts, unrepliedContacts, stageContacts, mineContacts, myLeaksContacts, unassignedContacts, serverSearchResults, query, statusFilter, assigneeFilter, unreadOnly, unrepliedOnly, oldestFirst, groupsView, stageFilter, selectedLabelIds, labels, activeNumberIds, currentUserId, myEmail, perms.allowed_number_ids, now]);
+  }, [contacts, unrepliedContacts, flaggedContacts, stageContacts, mineContacts, myLeaksContacts, unassignedContacts, serverSearchResults, query, statusFilter, assigneeFilter, unreadOnly, unrepliedOnly, flaggedOnly, oldestFirst, groupsView, stageFilter, selectedLabelIds, labels, activeNumberIds, currentUserId, myEmail, perms.allowed_number_ids, now]);
 
   // Reset the visible window to the first slice whenever the filter
   // criteria change, so narrowing/searching always starts at the top.
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE);
-  }, [query, statusFilter, assigneeFilter, unreadOnly, unrepliedOnly, groupsView, stageFilter, selectedLabelIds]);
+  }, [query, statusFilter, assigneeFilter, unreadOnly, unrepliedOnly, flaggedOnly, groupsView, stageFilter, selectedLabelIds]);
 
   // The rows actually rendered — the most-recent `visibleCount` of the
   // filtered set. Capped client-side; scrolling grows it / fetches more.
@@ -1235,6 +1311,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
     unassignedCount,
     unreadContactCount,
     unrepliedCount,
+    flaggedCount,
     groupCount,
     unreadTotal,
   } = useMemo(() => {
@@ -1244,6 +1321,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
       unassigned = 0,
       unreadContacts = 0,
       unreplied = 0,
+      flagged = 0,
       groups = 0,
       unreadSum = 0;
     for (const c of contacts) {
@@ -1255,6 +1333,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
       const unread = c.unread_count ?? 0;
       if (unread > 0 && !windowClosed) unreadContacts++;
       if (c.last_message_direction === "inbound") unreplied++;
+      if (c.is_flagged) flagged++;
       if (c.is_group) groups++;
       unreadSum += unread;
     }
@@ -1265,6 +1344,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
       unassignedCount: unassigned,
       unreadContactCount: unreadContacts,
       unrepliedCount: unreplied,
+      flaggedCount: flagged,
       groupCount: groups,
       unreadTotal: unreadSum,
     };
@@ -1275,6 +1355,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
     assigneeFilter !== "all" ||
     unreadOnly ||
     unrepliedOnly ||
+    flaggedOnly ||
     oldestFirst ||
     !!query ||
     selectedLabelIds.size > 0;
@@ -1446,6 +1527,22 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
             }
             active={unrepliedOnly}
             onClick={wrap(() => setUnrepliedOnly((v) => !v))}
+            highlight
+          />
+        );
+      case "Flagged":
+        return (
+          <Chip
+            label="Flagged"
+            count={
+              flaggedOnly && flaggedContacts
+                ? flaggedContacts.length
+                : flaggedLoading
+                  ? undefined
+                  : flaggedCount
+            }
+            active={flaggedOnly}
+            onClick={wrap(() => setFlaggedOnly((v) => !v))}
             highlight
           />
         );
@@ -1842,6 +1939,13 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
               Loading unreplied…
             </span>
           </div>
+        ) : flaggedOnly && flaggedLoading && filtered.length === 0 ? (
+          <div className="grid h-40 place-items-center px-4 text-center text-sm text-muted-foreground">
+            <span className="inline-flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading flagged…
+            </span>
+          </div>
         ) : assigneeFilter === "mine" && mineLoading && filtered.length === 0 ? (
           <div className="grid h-40 place-items-center px-4 text-center text-sm text-muted-foreground">
             <span className="inline-flex items-center gap-2">
@@ -2024,6 +2128,12 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
                               never clip the closed-check or the stage chip
                               — those stay whole as shrink-0 siblings. */}
                           <span className="truncate min-w-0">{name}</span>
+                          {c.is_flagged ? (
+                            <Flag
+                              className="h-3 w-3 shrink-0 fill-amber-500 text-amber-600"
+                              aria-label="Flagged"
+                            />
+                          ) : null}
                           {isClosed ? (
                             <Check className="h-3 w-3 text-primary shrink-0" aria-label="Closed" />
                           ) : null}

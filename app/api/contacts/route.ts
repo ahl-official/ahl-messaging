@@ -45,6 +45,8 @@ export async function GET(request: NextRequest) {
     request.nextUrl.searchParams.get("unassigned") === "1";
   // "My leaks" — Mine + AHL Messaging + active Task 2 drip run.
   const myLeaksParam = request.nextUrl.searchParams.get("my_leaks") === "1";
+  // "Flagged" — contacts the operator marked for follow-up.
+  const flaggedParam = request.nextUrl.searchParams.get("flagged") === "1";
 
   // Resolve the caller's number-scope. Owner sees everything; everyone
   // else only sees contacts on their allowed business numbers — same
@@ -94,6 +96,9 @@ export async function GET(request: NextRequest) {
   }
   if (unrepliedParam) {
     query = query.eq("last_message_direction", "inbound");
+  }
+  if (flaggedParam) {
+    query = query.eq("is_flagged", true);
   }
   // "Unassigned" = available to be picked up. A lead is available when it
   // has no dashboard assignee AND either no LSQ owner OR its owner is a

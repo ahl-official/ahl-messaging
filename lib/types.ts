@@ -81,6 +81,10 @@ export interface Contact {
   /** True when the contact came in via the chat-import tool — a
    *  historical export, not a live thread. Inbox marks it "Past chat". */
   imported?: boolean | null;
+  /** Operator follow-up flag — drives the inbox Flagged chip. */
+  is_flagged?: boolean | null;
+  /** When is_flagged was last set true; null when unflagged. */
+  flagged_at?: string | null;
   /** How many contact rows share this wa_id (one per business number).
    *  Stamped by the Contact Hub query when deduping so the table can
    *  show "× N numbers" without re-querying. Absent on inbox/dashboard

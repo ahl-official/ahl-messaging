@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Archive, CheckCheck, ChevronLeft, ClipboardCheck, Clock, Eye, EyeOff, Loader2, MessageCircle, PanelRight, RotateCcw, ShieldAlert, ShieldCheck, Tag, WandSparkles } from "lucide-react";
+import { Archive, CheckCheck, ChevronLeft, ClipboardCheck, Clock, Eye, EyeOff, Flag, Loader2, MessageCircle, PanelRight, RotateCcw, ShieldAlert, ShieldCheck, Tag, WandSparkles } from "lucide-react";
 import { BookingDialog } from "@/components/BookingDialog";
 import { isAtLeast } from "@/lib/team-types";
 import { CreateTaskModal } from "@/components/CreateTaskModal";
@@ -13,6 +13,7 @@ import { INBOX_TOPIC, INBOX_EVENT, type InboxBroadcast } from "@/lib/realtime-in
 import { cn, imageFromClipboard } from "@/lib/utils";
 import { compressImageFile } from "@/lib/image-compress";
 import { emitContactStatusChanged } from "@/lib/contact-status-events";
+import { emitContactFlagChanged } from "@/lib/contact-flag-events";
 import { formatPhone } from "@/lib/phone";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { MessageBubble } from "@/components/MessageBubble";
@@ -1224,11 +1225,16 @@ export function ChatWindow({
     };
   }, []);
   const [closingStatus, setClosingStatus] = useState(false);
+  const [flagging, setFlagging] = useState(false);
+  const [flagged, setFlagged] = useState(false);
   const [blockingBot, setBlockingBot] = useState(false);
   const [botBlocked, setBotBlocked] = useState<boolean>(false);
   useEffect(() => {
     setBotBlocked(!!contact?.bot_blocked_at);
   }, [contact?.id, contact?.bot_blocked_at]);
+  useEffect(() => {
+    setFlagged(!!contact?.is_flagged);
+  }, [contact?.id, contact?.is_flagged]);
 
   // Paste-to-Magic-Message: when the 24h window is closed the composer
   // textarea is disabled, so an image paste can't land there. Catch it at
@@ -1587,6 +1593,65 @@ export function ChatWindow({
               <ShieldAlert className="h-3.5 w-3.5" />
             )}
             <span className="hidden min-[1700px]:inline">{botBlocked ? "Unblock bot" : "Block bot"}</span>
+          </button>
+        ) : null}
+
+        {/* Flag for follow-up — surfaces under the Flagged inbox chip. */}
+        {!DEMO_MODE && contact ? (
+          <button
+            type="button"
+            onClick={async () => {
+              if (flagging) return;
+              const next = !flagged;
+              setFlagging(true);
+              setFlagged(next);
+              try {
+                const res = await fetch(`/api/contacts/${contact.id}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ is_flagged: next }),
+                });
+                if (!res.ok) {
+                  setFlagged(!next);
+                  return;
+                }
+                const j = (await res.json()) as {
+                  is_flagged?: boolean;
+                  flagged_at?: string | null;
+                };
+                contact.is_flagged = j.is_flagged ?? next;
+                contact.flagged_at = j.flagged_at ?? (next ? new Date().toISOString() : null);
+                emitContactFlagChanged({
+                  contactId: contact.id,
+                  is_flagged: !!contact.is_flagged,
+                  flagged_at: contact.flagged_at ?? null,
+                });
+              } catch {
+                setFlagged(!next);
+              } finally {
+                setFlagging(false);
+              }
+            }}
+            disabled={flagging}
+            className={cn(
+              "shrink-0 inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-50",
+              flagged
+                ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                : "border-border bg-background text-muted-foreground hover:bg-secondary",
+            )}
+            title={flagged ? "Remove flag" : "Flag chat for follow-up"}
+            aria-pressed={flagged}
+          >
+            {flagging ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Flag
+                className={cn("h-3.5 w-3.5", flagged && "fill-amber-500")}
+              />
+            )}
+            <span className="hidden min-[1700px]:inline">
+              {flagged ? "Flagged" : "Flag"}
+            </span>
           </button>
         ) : null}
 
