@@ -1,9 +1,8 @@
 // POST /api/whatsapp-call/[id]/transcribe
 //
-// Pulls the call's recording_url, runs OpenAI Whisper, writes the
-// transcript back onto whatsapp_calls.transcript. Identical pattern
-// to /api/messages/[id]/transcribe — separate route because calls
-// don't share the messages.id namespace.
+// Pulls the call's recording_url, ffmpeg→mp3, runs Groq Whisper, writes
+// the transcript back onto whatsapp_calls.transcript. Matches the
+// inbound voice-note pipeline (OpenAI Whisper was dropped — no credits).
 //
 // `id` is the wa_call_id (Meta identifier).
 
@@ -11,9 +10,30 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServiceRoleClient } from "@/lib/supabase/server";
 import { getCurrentMember } from "@/lib/team";
 import { requireCredential } from "@/lib/credentials";
+import { convertAudioForWhisper } from "@/lib/ffmpeg-convert";
+import {
+  fetchSupabaseUrl,
+  publicSupabaseUrl,
+  toPublicStorageUrl,
+} from "@/lib/supabase/url";
 
 export const runtime = "nodejs";
 export const maxDuration = 90;
+
+const GROQ_WHISPER_MODEL =
+  (process.env.GROQ_WHISPER_MODEL || "").trim() || "whisper-large-v3-turbo";
+
+/** Prefer LAN Kong for server-side download when the row still has the
+ *  public HTTPS URL (or vice versa) — avoids hairpin timeouts. */
+function recordingFetchUrl(url: string): string {
+  const pub = publicSupabaseUrl();
+  const internal = fetchSupabaseUrl();
+  if (pub && internal && pub !== internal) {
+    if (url.startsWith(pub)) return internal + url.slice(pub.length);
+    if (url.startsWith(internal)) return url;
+  }
+  return toPublicStorageUrl(url) || url;
+}
 
 export async function POST(
   _request: NextRequest,
@@ -44,10 +64,6 @@ export async function POST(
     );
   }
 
-  // Pull this number's transcription_prompt + capability flag.
-  // Capability gate: operator can disable transcription on a per-number
-  // basis (default on). Returns 403 with a clear reason so the UI can
-  // hide / disable the Transcribe button.
   let promptHint = "";
   if (row.business_phone_number_id) {
     const { data: cfg } = await admin
@@ -76,7 +92,7 @@ export async function POST(
   let buffer: Buffer;
   let mime = (row.recording_mime as string) || "audio/webm";
   try {
-    const dl = await fetch(row.recording_url, {
+    const dl = await fetch(recordingFetchUrl(row.recording_url), {
       cache: "no-store",
       signal: AbortSignal.timeout(30_000),
     });
@@ -96,39 +112,46 @@ export async function POST(
 
   let apiKey: string;
   try {
-    apiKey = await requireCredential("openai_api_key", "OpenAI API key");
+    apiKey = await requireCredential("groq_api_key", "Groq API key");
   } catch (e) {
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "OpenAI key missing" },
+      { error: e instanceof Error ? e.message : "Groq API key missing" },
       { status: 500 },
     );
   }
 
-  const ext =
-    (mime.split("/")[1] ?? "webm").split(";")[0].trim() || "webm";
-  const filename = `call-${waCallId}.${ext}`;
+  const converted = await convertAudioForWhisper(buffer, mime);
+  console.log(
+    `[call-transcribe] ffmpeg converted=${converted.converted} bytes=${converted.buffer.length} mime=${converted.mime} model=${GROQ_WHISPER_MODEL}`,
+  );
+
   const form = new FormData();
   form.append(
     "file",
-    new Blob([new Uint8Array(buffer)], { type: mime }),
-    filename,
+    new Blob([new Uint8Array(converted.buffer)], { type: converted.mime }),
+    converted.filename,
   );
-  form.append("model", "whisper-1");
-  // Whisper's `prompt` field accepts up to 224 tokens (~1000 chars) of
-  // context. Trim defensively — anything longer is silently truncated
-  // by OpenAI but better to send a clean payload.
-  if (promptHint) {
-    form.append("prompt", promptHint.slice(0, 1000));
-  }
+  form.append("model", GROQ_WHISPER_MODEL);
+  form.append("response_format", "json");
+  form.append(
+    "prompt",
+    (
+      promptHint ||
+      "WhatsApp clinic call. Transcribe clearly. May be English or Hinglish."
+    ).slice(0, 1000),
+  );
 
   let transcript = "";
   try {
-    const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-      signal: AbortSignal.timeout(120_000),
-    });
+    const res = await fetch(
+      "https://api.groq.com/openai/v1/audio/transcriptions",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: form,
+        signal: AbortSignal.timeout(90_000),
+      },
+    );
     const raw = await res.text();
     if (!res.ok) {
       await admin
@@ -136,7 +159,7 @@ export async function POST(
         .update({ transcript_status: "failed" })
         .eq("wa_call_id", waCallId);
       return NextResponse.json(
-        { error: `Whisper HTTP ${res.status}: ${raw.slice(0, 300)}` },
+        { error: `Groq Whisper HTTP ${res.status}: ${raw.slice(0, 300)}` },
         { status: 502 },
       );
     }
@@ -162,10 +185,11 @@ export async function POST(
     .update({
       transcript: transcript || null,
       transcript_status: transcript ? "done" : "failed",
+      // Heal mixed-content URLs written by older uploads.
+      recording_url: toPublicStorageUrl(row.recording_url) || row.recording_url,
     })
     .eq("wa_call_id", waCallId);
 
-  // Phase 2: kick AI call summary once Whisper finishes (fire-and-forget).
   if (transcript) {
     void (async () => {
       try {

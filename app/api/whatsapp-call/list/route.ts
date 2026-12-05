@@ -10,6 +10,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServiceRoleClient } from "@/lib/supabase/server";
 import { getCurrentMember } from "@/lib/team";
 import { getEffectivePermissionsFor } from "@/lib/permissions";
+import { toPublicStorageUrl } from "@/lib/supabase/url";
 
 export const runtime = "nodejs";
 
@@ -90,7 +91,12 @@ export async function GET(request: NextRequest) {
   }
 
   const hasMore = rows.length > limit;
-  const page = rows.slice(0, limit);
+  const page = rows.slice(0, limit).map((r) => ({
+    ...r,
+    // Older uploads stored LAN http://IP:8000 URLs — rewrite so the
+    // HTTPS dashboard can actually play/download the recording.
+    recording_url: toPublicStorageUrl(r.recording_url as string | null),
+  }));
   const nextCursor = hasMore ? page[page.length - 1].start_at : null;
 
   return NextResponse.json({ calls: page, next_cursor: nextCursor });

@@ -3,6 +3,7 @@
 
 import { randomUUID } from "crypto";
 import { createServiceRoleClient } from "@/lib/supabase/server";
+import { toPublicStorageUrl } from "@/lib/supabase/url";
 
 export const MEDIA_BUCKET = "whatsapp-media";
 
@@ -95,5 +96,9 @@ export async function uploadMediaBytes(
   if (error) throw new Error(`Storage upload failed: ${error.message}`);
 
   const { data } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(path);
-  return { path, publicUrl: data.publicUrl };
+  // Never persist the LAN Kong URL — browsers on HTTPS can't play it.
+  return {
+    path,
+    publicUrl: toPublicStorageUrl(data.publicUrl) || data.publicUrl,
+  };
 }

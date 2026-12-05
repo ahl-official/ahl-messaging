@@ -21,6 +21,25 @@ export function fetchSupabaseUrl(): string {
   return internal || publicSupabaseUrl();
 }
 
+/**
+ * Rewrite a Storage object URL onto the browser-facing HTTPS host.
+ * Service-role uploads build getPublicUrl() against SUPABASE_URL (LAN
+ * http://IP:8000); putting that into recording_url/media_url makes
+ * HTTPS OneInbox block the player as mixed content. Always expose the
+ * public hostname to clients.
+ */
+export function toPublicStorageUrl(
+  url: string | null | undefined,
+): string | null {
+  if (!url) return null;
+  const internal = fetchSupabaseUrl();
+  const pub = publicSupabaseUrl();
+  if (internal && pub && internal !== pub && url.startsWith(internal)) {
+    return pub + url.slice(internal.length);
+  }
+  return url;
+}
+
 /** fetch() that rewrites public Supabase URLs onto SUPABASE_URL when set. */
 export function supabaseFetch(
   input: RequestInfo | URL,

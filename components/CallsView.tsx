@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatPhone } from "@/lib/phone";
+import { toBrowserMediaUrl } from "@/lib/media-url";
 import { PremiumHeader } from "@/components/PremiumHeader";
 import { usePhoneMasker, useNameOrPhoneMasker } from "@/components/PermissionsContext";
 
@@ -584,7 +585,10 @@ function CallDetail({
         error?: string;
       };
       if (!res.ok || !json.ok) {
-        throw new Error(json.error ?? `HTTP ${res.status}`);
+        throw new Error(
+          json.error?.trim() ||
+            `Transcription failed (HTTP ${res.status})`,
+        );
       }
       onChanged({
         transcript: json.transcript ?? null,
@@ -761,7 +765,7 @@ function CallDetail({
           {call.recording_url ? (
             <div className="rounded-xl border bg-gradient-to-br from-card to-secondary/30 p-3 shadow-sm">
               <DurationFixedAudio
-                src={call.recording_url}
+                src={toBrowserMediaUrl(call.recording_url) || call.recording_url}
                 fallbackSeconds={call.duration_seconds ?? null}
               />
               <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
@@ -769,7 +773,7 @@ function CallDetail({
                   {call.recording_mime ?? "audio/webm"}
                 </span>
                 <a
-                  href={call.recording_url}
+                  href={toBrowserMediaUrl(call.recording_url) || call.recording_url}
                   download
                   className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 font-medium hover:bg-secondary"
                 >
@@ -939,6 +943,12 @@ function DurationFixedAudio({
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [fixed, setFixed] = useState(false);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFixed(false);
+    setLoadErr(null);
+  }, [src]);
 
   useEffect(() => {
     const el = audioRef.current;
@@ -966,13 +976,20 @@ function DurationFixedAudio({
       setFixed(true);
       el.removeEventListener("timeupdate", onTimeUpdate);
     };
+    const onError = () => {
+      setLoadErr(
+        "Could not load recording (blocked or missing). Try Download, or refresh.",
+      );
+    };
     el.addEventListener("loadedmetadata", onLoaded);
     el.addEventListener("durationchange", onLoaded);
     el.addEventListener("timeupdate", onTimeUpdate);
+    el.addEventListener("error", onError);
     return () => {
       el.removeEventListener("loadedmetadata", onLoaded);
       el.removeEventListener("durationchange", onLoaded);
       el.removeEventListener("timeupdate", onTimeUpdate);
+      el.removeEventListener("error", onError);
     };
   }, [src, fixed]);
 
@@ -986,6 +1003,9 @@ function DurationFixedAudio({
         preload="auto"
         className="w-full"
       />
+      {loadErr ? (
+        <div className="text-[11px] text-rose-700">{loadErr}</div>
+      ) : null}
       {fallbackSeconds != null && fallbackSeconds > 0 ? (
         <div className="text-right text-[10px] tabular-nums text-muted-foreground">
           length {fmtDuration(fallbackSeconds)} (server-measured)

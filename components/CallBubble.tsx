@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { toBrowserMediaUrl } from "@/lib/media-url";
 
 export interface ChatCall {
   id: string;
@@ -131,7 +132,12 @@ export function CallBubble({ call }: { call: ChatCall }) {
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                   Recording
                 </div>
-                <audio controls preload="metadata" src={call.recording_url} className="w-full" />
+                <audio
+                  controls
+                  preload="metadata"
+                  src={toBrowserMediaUrl(call.recording_url) || call.recording_url}
+                  className="w-full"
+                />
               </div>
             ) : null}
             {call.transcript ? (
