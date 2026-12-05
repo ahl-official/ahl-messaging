@@ -1779,8 +1779,8 @@ export function ChatWindow({
             </div>
           ) : (
             grouped.map((group) => (
-              <div key={group.dayKey} className="space-y-1.5">
-                <div className="sticky top-0 z-10 flex justify-center py-1">
+              <div key={group.dayKey} className="space-y-1.5 pt-2">
+                <div className="sticky top-0 z-[5] flex justify-center py-1">
                   <span className="day-chip rounded-full px-3 py-1 text-[11px] font-medium text-muted-foreground">
                     {group.label}
                   </span>
@@ -1802,6 +1802,7 @@ export function ChatWindow({
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.18, ease: "easeOut" }}
+                        className="relative overflow-visible"
                       >
                         {item.kind === "message" ? (
                           <MessageBubble
