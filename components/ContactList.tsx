@@ -705,9 +705,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
       return next;
     });
   }
-  // "Groups" filter — when on, the list shows only WhatsApp groups;
-  // when off, groups are hidden from every other view.
-  const [groupsView, setGroupsView] = useState(false);
+  // "Groups" filter state is declared with unrepliedOnly above (server walk).
   const [syncingGroups, setSyncingGroups] = useState(false);
   // AND-semantics label filter: contact must carry every selected label
   // to stay in the list. Empty set = no filter.
