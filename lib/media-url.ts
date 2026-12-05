@@ -1,9 +1,9 @@
 /**
  * Make a Supabase Storage object URL safe for the browser.
  *
- * Service-role uploads historically persisted `http://LAN-IP:8000/...`
+ * Service-role uploads historically persisted http://LAN-IP:8000/...
  * public URLs. HTTPS OneInbox then blocks the player as mixed content.
- * Rewrite any `*/storage/v1/object/...` URL onto NEXT_PUBLIC_SUPABASE_URL.
+ * Rewrite any /storage/v1/object/... URL onto NEXT_PUBLIC_SUPABASE_URL.
  */
 export function toBrowserMediaUrl(
   url: string | null | undefined,
