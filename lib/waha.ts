@@ -418,16 +418,18 @@ export async function fetchWahaGroups(session: string): Promise<WahaGroup[]> {
 
     for (const raw of arr) {
       const o = (raw ?? {}) as Record<string, unknown>;
+      // Engines disagree: WEBJS uses id/subject; GOWS uses JID/Name.
       const id =
         (typeof o.id === "string" && o.id) ||
         (typeof o.Id === "string" && o.Id) ||
+        (typeof o.JID === "string" && o.JID) ||
+        (typeof o.jid === "string" && o.jid) ||
         "";
       const subject =
         (typeof o.subject === "string" && o.subject) ||
+        (typeof o.Subject === "string" && o.Subject) ||
         (typeof o.name === "string" && o.name) ||
         (typeof o.Name === "string" && o.Name) ||
-        (typeof (o as { Subject?: unknown }).Subject === "string" &&
-          (o as { Subject: string }).Subject) ||
         "";
       if (!id.includes("@g.us")) continue;
       out.push({ id, subject });
