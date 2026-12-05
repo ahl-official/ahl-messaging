@@ -349,7 +349,7 @@ export function CallsView() {
         </div>
 
         {/* Detail */}
-        <aside className="w-[440px] shrink-0 overflow-y-auto border-l bg-card">
+        <aside className="flex min-h-0 w-[440px] shrink-0 flex-col overflow-y-auto border-l bg-card">
           {selected ? (
             <CallDetail
               call={selected}
@@ -625,8 +625,12 @@ function CallDetail({
 
   const wasAnswered = call.status === "terminated" || call.status === "accepted";
 
+  // One scroll for the whole detail (hero → timeline → recording → …).
+  // Nested flex-1 overflow left Recording in a ~40px strip under the
+  // fixed hero+timeline — operators couldn't see the player without
+  // fighting a tiny inner scrollbar.
   return (
-    <div className="flex h-full flex-col">
+    <div>
       {/* Hero card */}
       <div
         className={cn(
@@ -747,8 +751,8 @@ function CallDetail({
         </ol>
       </div>
 
-      {/* Recording + Transcript */}
-      <div className="flex-1 space-y-4 overflow-y-auto p-5">
+      {/* Recording + Transcript + AI summary */}
+      <div className="space-y-4 p-5">
         <section>
           <div className="mb-2 inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
             <FileAudio className="h-3 w-3" />
