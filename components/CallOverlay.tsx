@@ -52,6 +52,28 @@ interface ActiveCall {
   } | null;
 }
 
+/** Turn getUserMedia failures into an operator-facing line. */
+function micErrorMessage(e: unknown): string {
+  const name = e instanceof DOMException ? e.name : "";
+  const raw = e instanceof Error ? e.message : "";
+  if (
+    name === "NotFoundError" ||
+    /Requested device not found/i.test(raw) ||
+    /device not found/i.test(raw)
+  ) {
+    return "No microphone found. Plug in a mic/headset, allow Chrome access (padlock → Site settings → Microphone), then Accept again.";
+  }
+  if (name === "NotAllowedError" || /Permission denied|NotAllowed/i.test(raw)) {
+    return "Microphone blocked. Click the padlock in the address bar → Site settings → Microphone → Allow, then Accept again.";
+  }
+  if (name === "NotReadableError" || /Could not start audio/i.test(raw)) {
+    return "Microphone is in use by another app. Close Zoom/Teams/etc., then Accept again.";
+  }
+  return raw
+    ? `Microphone error: ${raw}`
+    : "Microphone unavailable — check Windows privacy settings for Chrome.";
+}
+
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
 ];
@@ -439,11 +461,7 @@ export function CallOverlay() {
         video: false,
       });
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? `Microphone access denied: ${e.message}`
-          : "Microphone access denied",
-      );
+      setError(micErrorMessage(e));
       setPhase("idle");
       setPendingDial(null);
       return;
@@ -661,11 +679,7 @@ export function CallOverlay() {
         video: false,
       });
     } catch (e) {
-      setError(
-        e instanceof Error
-          ? `Microphone access denied: ${e.message}`
-          : "Microphone access denied",
-      );
+      setError(micErrorMessage(e));
       handledCallIdRef.current = null;
       setPhase("ringing");
       return;
