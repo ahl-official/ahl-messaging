@@ -686,7 +686,7 @@ export function MessageInput({
                 Quick replies · ↑↓ to navigate, Enter to insert
               </div>
               {slashSuggestions.length === 0 ? (
-                <div className="space-y-1.5 px-3 py-3 text-xs text-muted-foreground">
+                <div className="space-y-1 px-3 py-3 text-xs text-muted-foreground">
                   <p>
                     No quick replies match
                     {slashQuery ? (
@@ -697,12 +697,6 @@ export function MessageInput({
                     ) : null}
                     .
                   </p>
-                  <a
-                    href="/quick-replies"
-                    className="inline-flex font-semibold text-primary hover:underline"
-                  >
-                    Create one in Quick replies →
-                  </a>
                 </div>
               ) : (
                 <ul>
@@ -733,6 +727,15 @@ export function MessageInput({
                   ))}
                 </ul>
               )}
+              {/* Always visible — create was easy to miss when matches exist. */}
+              <div className="border-t px-3 py-2">
+                <a
+                  href="/quick-replies"
+                  className="inline-flex text-xs font-semibold text-primary hover:underline"
+                >
+                  Create / manage quick replies →
+                </a>
+              </div>
             </div>
           ) : null}
         </div>
