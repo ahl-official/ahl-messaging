@@ -2254,7 +2254,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
                             className="inline-flex shrink-0 items-center rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-rose-800 ring-1 ring-inset ring-rose-200"
                             title="Time since last customer message"
                           >
-                            waiting {formatWaitShort(c.last_message_at, now)}
+                            waiting {formatWaitShort(c.last_message_at, nowTs)}
                           </span>
                         ) : awaitingReply ? (
                           <span
