@@ -209,8 +209,9 @@ export function CallOverlay() {
     });
 
     // Polling fallback — realtime can be silently dropped (RLS,
-    // websocket churn). 4s tick keeps the overlay self-healing.
-    const poll = setInterval(refetch, 4000);
+    // websocket churn). 2s tick keeps the overlay self-healing inside
+    // a typical WhatsApp ring window.
+    const poll = setInterval(refetch, 2000);
     return () => {
       clearInterval(poll);
       off();

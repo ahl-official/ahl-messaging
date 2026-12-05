@@ -74,10 +74,9 @@ export function CallNotificationWatcher() {
     // First poll after a short delay so a fresh tab doesn't replay an
     // in-progress call as "new".
     const initial = setTimeout(() => void poll(), 2_000);
-    // 8s poll — incoming-call detection latency stays well under
-    // WhatsApp's ring window (~30s), without flooding /api/whatsapp-
-    // call/active.
-    const interval = setInterval(poll, 8_000);
+    // 3s poll — ring windows can be short; keep under Meta's ~30–60s
+    // window without flooding /api/whatsapp-call/active.
+    const interval = setInterval(poll, 3_000);
 
     // Realtime — Supabase row inserts on whatsapp_calls fire poll()
     // immediately, so a freshly-ringing call surfaces within a few

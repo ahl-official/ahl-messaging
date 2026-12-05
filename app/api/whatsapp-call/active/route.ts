@@ -6,12 +6,12 @@
 //   1. Number access — every operator sees only calls on business
 //      numbers their permissions allow (owners bypass).
 //
-//   2. Ringing route — if the call carries an lsq_owner_email AND that
-//      email belongs to an active team_member on the platform, ONLY
-//      that operator's panel rings. The rest of the number's operators
-//      get nothing. If the owner isn't on the platform, the ring
-//      broadcasts to every operator with access to the number (legacy
-//      "all-on-this-number" fallback).
+//   2. Ringing route — prefer the chat assignee / LSQ owner when they
+//      are an active platform user. Owners + superadmins ALWAYS also
+//      see inbound rings (so the floor isn't silent if that owner is
+//      offline). Everyone else is suppressed when a responsible
+//      operator exists. If nobody is identified, broadcast to anyone
+//      with number access (legacy fallback).
 //
 //   3. Accepted state — once someone clicks Accept, the row stamps
 //      handled_by_user_id. From that moment on, ONLY the handler's
@@ -136,7 +136,17 @@ export async function GET() {
       return NextResponse.json({ call: row });
     }
 
-    // Routing priority (operator-requested strict mode):
+    // Floor supervisors always see inbound rings so a call isn't missed
+    // when the LSQ/chat owner isn't at the desk.
+    if (
+      row.direction === "inbound" &&
+      row.status === "ringing" &&
+      (member.role === "owner" || member.role === "superadmin")
+    ) {
+      return NextResponse.json({ call: row });
+    }
+
+    // Routing priority for teammates/admins:
     //   1. contacts.assigned_to — the dashboard owner of this chat
     //   2. lsq_owner_email — the CRM owner
     // The first match WINS — if either points at a real platform user
@@ -155,7 +165,7 @@ export async function GET() {
     if (ownerEmail) {
       const owner = activeMemberByEmail.get(ownerEmail);
       if (owner) {
-        // Owner is on the platform — ring ONLY them.
+        // Owner is on the platform — ring ONLY them (among non-supervisors).
         if (ownerEmail !== myEmailLower) continue;
         return NextResponse.json({ call: row });
       }
