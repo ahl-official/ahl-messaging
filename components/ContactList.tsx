@@ -625,28 +625,50 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
           // otherwise a new filter silently disappears for existing users who
           // saved a visibility config before that filter existed.
           for (const k of ALL_CHIP_KEYS) if (!seen.has(k)) vis.add(k);
-          setVisibleChips(vis);
+          // Safety: a nearly-empty visibility set (e.g. only "Flagged")
+          // is almost always accidental — restore the full strip.
+          if (vis.size > 0 && vis.size < 3) {
+            setVisibleChips(new Set(ALL_CHIP_KEYS));
+            try {
+              localStorage.setItem(
+                "qht.contactList.chips.v2",
+                JSON.stringify([...ALL_CHIP_KEYS]),
+              );
+            } catch {
+              /* ignore */
+            }
+          } else {
+            setVisibleChips(vis);
+          }
         }
       }
     } catch {
       /* ignore corrupt storage */
     }
   }, []);
+  function persistVisibleChips(next: Set<string>) {
+    try {
+      localStorage.setItem(
+        "qht.contactList.chips.v2",
+        JSON.stringify(Array.from(next)),
+      );
+    } catch {
+      /* ignore quota errors */
+    }
+  }
   function toggleChipVisible(key: string) {
     setVisibleChips((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      try {
-        localStorage.setItem(
-          "qht.contactList.chips.v2",
-          JSON.stringify(Array.from(next)),
-        );
-      } catch {
-        /* ignore quota errors */
-      }
+      persistVisibleChips(next);
       return next;
     });
+  }
+  function showAllChips() {
+    const next = new Set<string>(ALL_CHIP_KEYS);
+    setVisibleChips(next);
+    persistVisibleChips(next);
   }
   function reorderChips(fromKey: string, toKey: string) {
     if (fromKey === toKey) return;
@@ -1727,8 +1749,17 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
                     className="fixed inset-0 z-40"
                   />
                   <div className="absolute right-0 top-full z-50 mt-1.5 w-48 overflow-hidden rounded-lg border bg-card shadow-lg">
-                    <div className="border-b px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Show filters
+                    <div className="flex items-center justify-between border-b px-3 py-1.5">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        Show filters
+                      </span>
+                      <button
+                        type="button"
+                        onClick={showAllChips}
+                        className="text-[10px] font-semibold text-primary hover:underline"
+                      >
+                        Show all
+                      </button>
                     </div>
                     <ul className="py-1">
                       {ALL_CHIP_KEYS.map((key) => (
