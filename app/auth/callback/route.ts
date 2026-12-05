@@ -124,13 +124,16 @@ export async function GET(request: NextRequest) {
 // public URL when configured so OAuth post-auth lands on the canonical
 // domain instead of the loopback address.
 function publicBase(url: URL): URL {
-  // Keep OAuth on staging when the callback hit :3002 / oneinbox-v2 / raw IP.
   const host = url.host;
-  const stagingHost =
+  // Local + staging must stay on the request host — never rewrite to
+  // NEXT_PUBLIC_APP_URL (live oneinbox) or OAuth / login lands on production.
+  const keepRequestHost =
+    host.startsWith("localhost") ||
+    host.startsWith("127.0.0.1") ||
     host.includes(":3002") ||
     host.startsWith("oneinbox-v2.") ||
     /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$/.test(host);
-  if (stagingHost) return url;
+  if (keepRequestHost) return url;
 
   const envUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "").trim().replace(/\/$/, "");
   if (envUrl) {

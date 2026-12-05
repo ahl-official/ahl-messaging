@@ -34,6 +34,10 @@ export function withEmbedCookieOptions(
   options: CookieOptions = {},
 ): CookieOptions {
   if (!COOKIE_DOMAIN) return options;
+  // Never apply the production parent-domain on localhost — Secure +
+  // Domain=.hairscalptradingco.com cookies are dropped on http://localhost
+  // and can bounce the browser onto the live OneInbox session instead.
+  if (process.env.NODE_ENV === "development") return options;
   return {
     ...options,
     sameSite: "none",
