@@ -330,14 +330,46 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
   }, [stageFilter]);
 
 
-  // Pull every WhatsApp group from Evolution into the inbox, then
+  // Pull WhatsApp groups from Evolution + WAHA into the inbox, then
   // refresh the list so they show under the Groups filter.
+  const [syncGroupsMsg, setSyncGroupsMsg] = useState<string | null>(null);
   const syncGroups = useCallback(async () => {
     setSyncingGroups(true);
+    setSyncGroupsMsg(null);
     try {
       const res = await fetch("/api/evolution/sync-groups", { method: "POST" });
-      if (!res.ok) return;
-      const r = await fetch("/api/contacts", { cache: "no-store" });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        synced?: number;
+        errors?: string[];
+        numbers_scanned?: number;
+      };
+      if (!res.ok) {
+        setSyncGroupsMsg(
+          body.error ||
+            (res.status === 403
+              ? "Admin access required to sync groups."
+              : `Sync failed (${res.status}).`),
+        );
+        return;
+      }
+      const synced = body.synced ?? 0;
+      const errN = body.errors?.length ?? 0;
+      if (synced === 0) {
+        setSyncGroupsMsg(
+          errN > 0
+            ? `No groups synced. ${body.errors!.slice(0, 2).join(" · ")}`
+            : "No groups found on connected WhatsApp numbers. Confirm WAHA sessions are WORKING.",
+        );
+      } else {
+        setSyncGroupsMsg(
+          `Synced ${synced} group${synced === 1 ? "" : "s"}${
+            errN > 0 ? ` (${errN} number error${errN === 1 ? "" : "s"})` : ""
+          }.`,
+        );
+      }
+      // Force Groups filter reload from the server (groups=1).
+      const r = await fetch("/api/contacts?groups=1", { cache: "no-store" });
       if (!r.ok) return;
       const j = (await r.json()) as { contacts?: Contact[] };
       if (j.contacts) {
@@ -345,7 +377,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
         setContacts((prev) => mergeContacts(prev, j.contacts!));
       }
     } catch {
-      /* silent — operator can retry */
+      setSyncGroupsMsg("Sync failed — check connection and try again.");
     } finally {
       setSyncingGroups(false);
     }
@@ -2041,8 +2073,12 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
         ) : filtered.length === 0 ? (
           <div className="grid h-40 place-items-center px-4 text-center text-sm text-muted-foreground">
             {groupsView ? (
-              <div className="space-y-3">
+              <div className="mx-auto max-w-sm space-y-3">
                 <p>No groups synced yet.</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Pulls groups from connected WAHA / Evolution numbers.
+                  Meta Cloud numbers do not support group sync.
+                </p>
                 <button
                   type="button"
                   onClick={syncGroups}
@@ -2051,6 +2087,9 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
                 >
                   {syncingGroups ? "Syncing…" : "Sync groups from WhatsApp"}
                 </button>
+                {syncGroupsMsg ? (
+                  <p className="text-[11px] text-muted-foreground">{syncGroupsMsg}</p>
+                ) : null}
               </div>
             ) : contacts.length === 0 ? (
               "No conversations yet. Send a message to start one."

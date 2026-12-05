@@ -382,6 +382,71 @@ export async function wahaEditMessage(
   }
 }
 
+export type WahaGroup = {
+  /** Full JID, e.g. `120363...@g.us`. */
+  id: string;
+  /** Group subject / display name. */
+  subject: string;
+};
+
+/**
+ * List WhatsApp groups for a WAHA session.
+ * GET /api/{session}/groups — paginated; we page until exhausted.
+ */
+export async function fetchWahaGroups(session: string): Promise<WahaGroup[]> {
+  const out: WahaGroup[] = [];
+  const pageSize = 50;
+  let offset = 0;
+
+  for (;;) {
+    const url =
+      `${getWahaBase()}/api/${encodeURIComponent(session)}/groups` +
+      `?limit=${pageSize}&offset=${offset}&exclude=participants&sortBy=id&sortOrder=asc`;
+    const res = await wahaFetch(url);
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(
+        `WAHA groups HTTP ${res.status}${body ? `: ${body.slice(0, 200)}` : ""}`,
+      );
+    }
+    const data = (await res.json()) as unknown;
+    const arr = Array.isArray(data)
+      ? data
+      : Array.isArray((data as { groups?: unknown })?.groups)
+        ? ((data as { groups: unknown[] }).groups as unknown[])
+        : [];
+
+    for (const raw of arr) {
+      const o = (raw ?? {}) as Record<string, unknown>;
+      const id =
+        (typeof o.id === "string" && o.id) ||
+        (typeof o.Id === "string" && o.Id) ||
+        "";
+      const subject =
+        (typeof o.subject === "string" && o.subject) ||
+        (typeof o.name === "string" && o.name) ||
+        (typeof o.Name === "string" && o.Name) ||
+        (typeof (o as { Subject?: unknown }).Subject === "string" &&
+          (o as { Subject: string }).Subject) ||
+        "";
+      if (!id.includes("@g.us")) continue;
+      out.push({ id, subject });
+    }
+
+    if (arr.length < pageSize) break;
+    offset += pageSize;
+    // Safety cap — don't spin forever on a bad server.
+    if (offset > 5_000) break;
+  }
+
+  return out;
+}
+
+/** Digits-only group / chat id from a WAHA JID (`1203…@g.us` → `1203…`). */
+export function wahaJidToWaId(jid: string): string {
+  return jid.replace(/@.*/, "").replace(/\D/g, "");
+}
+
 // Health check
 export async function wahaHealth(): Promise<boolean> {
   try {

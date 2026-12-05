@@ -113,12 +113,11 @@ export async function POST(
       // Skip messages sent by us (fromMe) unless it's message.any and we want outbound tracking
       if (event === "message" && fromMe) break;
 
-      // Skip group messages, broadcasts, newsletters for now
-      if (
-        from?.includes("@g.us") ||
-        from?.includes("@broadcast") ||
-        from?.includes("@newsletter")
-      ) {
+      // Skip broadcasts / newsletters. Groups (@g.us) are ingested below.
+      if (from?.includes("@broadcast") || from?.includes("@newsletter")) {
+        break;
+      }
+      if (to?.includes("@broadcast") || to?.includes("@newsletter")) {
         break;
       }
 
@@ -157,8 +156,25 @@ export async function POST(
         return jid.replace(/@.*$/, "").replace(/\D/g, "");
       }
 
+      const chatJid = fromMe ? to || from : from;
+      const isGroup = Boolean(
+        chatJid?.includes("@g.us") ||
+          to?.includes("@g.us") ||
+          from?.includes("@g.us"),
+      );
+
       let contactWaId: string;
-      if (fromMe) {
+      if (isGroup) {
+        // Group chat id is on `from` (inbound) or `to` (outbound).
+        const groupJid = fromMe
+          ? to?.includes("@g.us")
+            ? to
+            : from
+          : from?.includes("@g.us")
+            ? from
+            : to;
+        contactWaId = extractPhone(groupJid);
+      } else if (fromMe) {
         // Outbound — the contact is the recipient
         const recipientAlt = info?.RecipientAlt as string | undefined;
         contactWaId = extractPhone(recipientAlt || to);
@@ -170,14 +186,17 @@ export async function POST(
         contactWaId = extractPhone(fromPhone || from);
       }
 
+      if (!contactWaId) break;
+
       // pushName rules (same as Evolution ingest):
-      //  - INBOUND  → customer's WhatsApp display name → profile_name
-      //  - OUTBOUND → OUR pipe/session name ("American Hairline # Rahul")
-      //               → never write onto the contact
+      //  - INBOUND 1:1 → customer's WhatsApp display name → profile_name
+      //  - OUTBOUND → OUR pipe/session name — never write onto the contact
+      //  - GROUP → pushName is the participant, not the group subject
       const rawPushName = (
         (payload.pushName || info?.PushName) as string | undefined
       )?.trim();
       const customerPushName =
+        !isGroup &&
         !fromMe &&
         rawPushName &&
         !pipeNameSet.has(rawPushName.toLowerCase())
@@ -198,6 +217,7 @@ export async function POST(
           last_message_at: msgTimestamp,
           last_message_preview: body_text?.slice(0, 200) || "",
           last_message_direction: fromMe ? "outbound" : "inbound",
+          ...(isGroup ? { is_group: true } : {}),
           ...(customerPushName ? { profile_name: customerPushName } : {}),
         },
         {
@@ -245,15 +265,18 @@ export async function POST(
           .eq("id", contact.id);
 
         // Optimistic New Lead so the list isn't blank before CRM sync.
-        void supabase
-          .from("contacts")
-          .update({ lsq_stage: "New Lead" })
-          .eq("id", contact.id)
-          .is("lsq_stage", null);
+        // Groups are not CRM leads.
+        if (!isGroup) {
+          void supabase
+            .from("contacts")
+            .update({ lsq_stage: "New Lead" })
+            .eq("id", contact.id)
+            .is("lsq_stage", null);
+        }
       }
 
-      // Auto-create lead in AHL Firebase CRM for new inbound contacts
-      if (!fromMe && contact) {
+      // Auto-create lead in AHL Firebase CRM for new inbound 1:1 contacts
+      if (!fromMe && !isGroup && contact) {
         try {
           const { ahlEnsureLeadForContact } = await import("@/lib/ahl-crm");
           await ahlEnsureLeadForContact(supabase, {
@@ -383,10 +406,10 @@ export async function POST(
         }
       }
 
-      // Trigger flows + AI — run immediately in-process.
+      // Trigger flows + AI — 1:1 inbound only (not groups).
       // Previously we only stamped automation_pending_at and waited for
       // the ~30s sweep, which made every WAHA flow reply feel delayed.
-      if (!fromMe) {
+      if (!fromMe && !isGroup) {
         // AI-flag inbound questions (Periskope parity) — look up the
         // row we just upserted and mark it when the heuristic matches.
         void (async () => {
