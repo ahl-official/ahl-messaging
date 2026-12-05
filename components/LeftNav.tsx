@@ -275,7 +275,10 @@ export function LeftNav({
       // through once the rail became an overlay).
       style={{ backgroundColor: "hsl(var(--card))" }}
       className={cn(
-        "flex h-full flex-col justify-between border-r bg-card py-4 transition-[width,transform] duration-200",
+        // min-h-0 so the middle nav list can scroll when the viewport is
+        // short — otherwise Tasks / Reports / Settings get clipped under
+        // the OS taskbar (no overflow on the old justify-between stack).
+        "flex h-full min-h-0 flex-col border-r bg-card py-4 transition-[width,transform] duration-200",
         // Mobile: fixed overlay drawer that slides in from the left.
         // Hidden off-screen by default; the TopBar hamburger toggles it.
         // pointer-events-none when closed so the off-screen panel can't
@@ -286,89 +289,98 @@ export function LeftNav({
           : "-translate-x-full pointer-events-none",
         // Desktop: absolute overlay rail — collapsed by default, widens over
         // the content on hover (with a shadow) without reflowing it.
-        "md:absolute md:left-0 md:top-0 md:translate-x-0 md:pointer-events-auto",
+        "md:absolute md:left-0 md:top-0 md:bottom-0 md:translate-x-0 md:pointer-events-auto",
         showExpanded
           ? "md:z-50 md:w-60 md:px-3 md:shadow-xl"
           : "md:z-30 md:w-[68px] md:items-center md:px-2",
       )}
     >
-      {/* Top */}
-      <div className={cn("flex flex-col gap-4", showExpanded ? "items-stretch" : "items-center")}>
-        {/* Brand. Expanded uses a flat, confident monogram tile + workmark
-            (no nested duplicate-logo pill); collapsed reuses the same tile. */}
-        <div
-          className={cn(
-            "flex items-center",
-            showExpanded ? "justify-between" : "justify-center",
-          )}
-        >
-          <Link
-            href="/dashboard"
-            aria-label="AHL Messaging home"
-            className={cn(
-              "group inline-flex items-center transition",
-              showExpanded ? "gap-2.5" : "",
-            )}
-          >
-            <span
-              className={cn(
-                "inline-flex items-center justify-center rounded-xl bg-white shadow-md shadow-primary/15 ring-1 ring-primary/20 transition group-hover:shadow-lg group-hover:shadow-primary/25 group-hover:ring-primary/25",
-                showExpanded ? "h-9 w-9" : "h-10 w-10",
-              )}
-            >
-              <Logo variant="bare" size={showExpanded ? 22 : 26} />
-            </span>
-            {showExpanded ? (
-              <span className="flex flex-col leading-none">
-                <span className="text-[14px] font-bold tracking-tight text-foreground">
-                  AHL Inbox
-                </span>
-                <span className="mt-0.5 text-[10px] font-medium uppercase tracking-[0.16em] text-primary">
-                  Workspace
-                </span>
-              </span>
-            ) : null}
-          </Link>
-          {mobileOpen ? (
-            <button
-              type="button"
-              onClick={() => setMobileOpen(false)}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
-              aria-label="Close menu"
-              title="Close menu"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-          ) : null}
-        </div>
-
-        {/* Section label */}
-        {showExpanded ? (
-          <div className="mt-1 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground/70">
-            Navigation
-          </div>
-        ) : null}
-
-        {/* Items */}
-        <div className={cn("flex flex-col gap-1", showExpanded ? "" : "items-center gap-1.5")}>
-          {items.filter(visible).map((item) => (
-            <NavButton
-              key={item.href}
-              item={item}
-              active={isActive(item)}
-              expanded={showExpanded}
-              badgeCount={item.panel === "tasks" ? myTasksOpen : undefined}
-              badgeTone={item.panel === "tasks" ? (myTasksOverdue > 0 ? "rose" : "emerald") : undefined}
-            />
-          ))}
-        </div>
-      </div>
-
-      {/* Footer — settings + collapse-toggle (when collapsed) */}
+      {/* Brand — fixed at top */}
       <div
         className={cn(
-          "flex flex-col gap-1.5 pt-3",
-          showExpanded ? "border-t border-border/60" : "items-center border-t border-border/60",
+          "mb-3 flex shrink-0 items-center",
+          showExpanded ? "justify-between" : "justify-center",
+        )}
+      >
+        <Link
+          href="/dashboard"
+          aria-label="AHL Messaging home"
+          className={cn(
+            "group inline-flex items-center transition",
+            showExpanded ? "gap-2.5" : "",
+          )}
+        >
+          <span
+            className={cn(
+              "inline-flex items-center justify-center rounded-xl bg-white shadow-md shadow-primary/15 ring-1 ring-primary/20 transition group-hover:shadow-lg group-hover:shadow-primary/25 group-hover:ring-primary/25",
+              showExpanded ? "h-9 w-9" : "h-10 w-10",
+            )}
+          >
+            <Logo variant="bare" size={showExpanded ? 22 : 26} />
+          </span>
+          {showExpanded ? (
+            <span className="flex flex-col leading-none">
+              <span className="text-[14px] font-bold tracking-tight text-foreground">
+                AHL Inbox
+              </span>
+              <span className="mt-0.5 text-[10px] font-medium uppercase tracking-[0.16em] text-primary">
+                Workspace
+              </span>
+            </span>
+          ) : null}
+        </Link>
+        {mobileOpen ? (
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-primary/10 hover:text-primary"
+            aria-label="Close menu"
+            title="Close menu"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+        ) : null}
+      </div>
+
+      {showExpanded ? (
+        <div className="mb-2 shrink-0 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground/70">
+          Navigation
+        </div>
+      ) : null}
+
+      {/* Scrollable nav items — Tasks / Reports stay reachable on short screens */}
+      <div
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain",
+          "flex flex-col gap-1",
+          showExpanded ? "" : "items-center gap-1.5",
+          // Thin scrollbar so the rail doesn't feel cramped when expanded.
+          "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border",
+        )}
+      >
+        {items.filter(visible).map((item) => (
+          <NavButton
+            key={item.href}
+            item={item}
+            active={isActive(item)}
+            expanded={showExpanded}
+            badgeCount={item.panel === "tasks" ? myTasksOpen : undefined}
+            badgeTone={
+              item.panel === "tasks"
+                ? myTasksOverdue > 0
+                  ? "rose"
+                  : "emerald"
+                : undefined
+            }
+          />
+        ))}
+      </div>
+
+      {/* Footer — Settings pinned below the scroll area */}
+      <div
+        className={cn(
+          "mt-2 flex shrink-0 flex-col gap-1.5 border-t border-border/60 pt-3",
+          showExpanded ? "" : "items-center",
         )}
       >
         {footerItems.filter(visible).map((item) => (
