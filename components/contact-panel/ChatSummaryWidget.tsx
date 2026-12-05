@@ -60,15 +60,30 @@ export function ChatSummaryWidget({ contactId }: { contactId: string }) {
 
   if (summary) {
     const lines = summary.split("\n").map((l) => l.trim()).filter(Boolean);
+    const SECTION =
+      /^(Context|Pending|Unresolved|Next step)\s*:?\s*$/i;
     return (
       <div className="rounded-xl border border-violet-100 bg-gradient-to-b from-violet-50/60 to-transparent p-3">
         <ul className="space-y-2">
-          {lines.map((line, i) => (
-            <li key={i} className="flex gap-2 text-[12px] leading-relaxed">
-              <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-violet-500" />
-              <span>{line.replace(/^[-*•]\s*/, "")}</span>
-            </li>
-          ))}
+          {lines.map((line, i) => {
+            const isSection = SECTION.test(line);
+            if (isSection) {
+              return (
+                <li
+                  key={i}
+                  className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-violet-700 first:pt-0"
+                >
+                  {line.replace(/:?\s*$/, "")}
+                </li>
+              );
+            }
+            return (
+              <li key={i} className="flex gap-2 text-[12px] leading-relaxed">
+                <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-violet-500" />
+                <span>{line.replace(/^[-*•]\s*/, "")}</span>
+              </li>
+            );
+          })}
         </ul>
         <div className="mt-3 flex items-center gap-1.5 border-t border-violet-100 pt-2.5">
           <RefreshCcw className="h-3 w-3 text-muted-foreground" />
@@ -102,8 +117,8 @@ export function ChatSummaryWidget({ contactId }: { contactId: string }) {
         </div>
       ) : (
         <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-          Instant AI recap of the whole conversation — what the client
-          wants, what was promised, and the next step.
+          Instant AI recap — context, pending actions, unresolved items,
+          and the clear next step.
         </p>
       )}
       <div className="grid grid-cols-2 gap-2">

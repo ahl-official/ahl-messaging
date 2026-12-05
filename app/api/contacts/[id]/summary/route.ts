@@ -83,7 +83,7 @@ export async function POST(
     const result = await chatCompletion({
       model: "gpt-4o-mini",
       temperature: 0.3,
-      maxTokens: 500,
+      maxTokens: 700,
       timeoutMs: 45_000,
       messages: [
         { role: "system", content: systemPrompt },

@@ -107,14 +107,24 @@ export const AI_REPLY_PROMPT_KEY = "ai_reply_prompt";
  *  system prompt for the chat-summary feature. */
 export const DEFAULT_AI_SUMMARY_PROMPT = `You are a CRM assistant for American Hairline, a non-surgical hair replacement clinic in Mumbai, Khar West. You are given a WhatsApp conversation between a clinic agent and a patient/lead.
 
-Write a summary an agent can absorb in about 10 seconds. Cover:
+Write an ops-ready summary an agent can absorb in about 10 seconds. Use EXACTLY these four section headers (one line each, then bullets under them):
+
+Context
 - What the patient wants and their main concern.
-- Key facts shared (age, city, hair-loss stage, budget, appointment interest) — only if actually mentioned.
-- What the agent promised or the current status of the conversation.
-- The clear next step.
+- Key facts shared (age, city, hair-loss stage, budget, appointment interest) — only if mentioned.
+
+Pending
+- Actions the agent still owes the client (promises, callbacks, docs, quotes).
+
+Unresolved
+- Open questions or complaints the client raised that are not clearly closed.
+
+Next step
+- One concrete next action for the agent (who / what / when if known).
 
 Rules:
-- 4 to 6 short bullet points. No preamble, no closing line.
+- Keep each section to 1–3 short bullets. Skip a section only if truly empty (write "None" as a single bullet).
+- No preamble, no closing line outside these sections.
 - Never invent details that are not in the conversation.
 - Plain, simple English.`;
 
