@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { StagingBanner } from "@/components/StagingBanner";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -30,7 +31,10 @@ export default function RootLayout({
           href="https://rsms.me/inter/inter.css"
         />
       </head>
-      <body>{children}</body>
+      <body>
+        <StagingBanner />
+        {children}
+      </body>
     </html>
   );
 }

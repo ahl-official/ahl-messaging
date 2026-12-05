@@ -125,6 +125,24 @@ function originFromHeaders(h: Headers): string {
     if (host) return `http://${host}`;
   }
 
+  // Staging / direct VPS access (:3002, oneinbox-v2, raw IP) must stay on
+  // that host. Blindly using NEXT_PUBLIC_APP_URL would bounce testers onto
+  // live oneinbox and make Phase 2 look "not deployed".
+  if (host) {
+    const stagingHost =
+      host.includes(":3002") ||
+      host.startsWith("oneinbox-v2.") ||
+      /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$/.test(host);
+    if (stagingHost) {
+      const proto =
+        h.get("x-forwarded-proto") ??
+        (host.includes(":3002") || /^\d{1,3}(?:\.\d{1,3}){3}/.test(host)
+          ? "http"
+          : "https");
+      return `${proto}://${host}`;
+    }
+  }
+
   // Production: env var is the source of truth — set
   // NEXT_PUBLIC_APP_URL to your real public URL (e.g.
   // https://wa.hairmedindia.com) so OAuth redirects always come back
