@@ -218,6 +218,29 @@ export async function handleMessageUpsert(
       })
       .eq("id", contact.id);
 
+    // Periskope-style AI flagging on inbound questions / urgent asks.
+    if (direction === "inbound") {
+      void (async () => {
+        try {
+          const { data: row } = await admin
+            .from("messages")
+            .select("id")
+            .eq("wa_message_id", id)
+            .maybeSingle();
+          const { maybeAiFlagInboundMessage } = await import(
+            "@/lib/message-flagging"
+          );
+          await maybeAiFlagInboundMessage(admin, {
+            messageId: row?.id,
+            contactId: contact.id,
+            content,
+          });
+        } catch {
+          /* ignore */
+        }
+      })();
+    }
+
     // Live-push the inbox (both directions — covers messages you send from
     // the linked phone too). See lib/realtime-inbox.
     void broadcastInbox({

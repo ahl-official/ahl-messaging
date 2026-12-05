@@ -147,6 +147,11 @@ export interface Message {
   /** For group messages — the participant who sent it. NULL for 1:1
    *  (where the contact itself is the sender). */
   sender_name?: string | null;
+  /** Periskope-style follow-up flag on this message. */
+  is_flagged?: boolean | null;
+  /** Who set the flag: manual | ai. */
+  flagged_source?: "manual" | "ai" | string | null;
+  flagged_at?: string | null;
 }
 
 export function businessNumberLabel(b?: BusinessNumber | null): string {

@@ -562,6 +562,18 @@ async function processWebhook(body: WAWebhookBody) {
           console.error("[webhook] insert message failed:", insertErr.message);
         }
 
+        // Periskope-style AI flagging: mark inbound questions / urgent
+        // asks so they surface under the Flagged inbox chip.
+        if (insertedRow?.id) {
+          void import("@/lib/message-flagging").then(({ maybeAiFlagInboundMessage }) =>
+            maybeAiFlagInboundMessage(supabase, {
+              messageId: insertedRow.id as string,
+              contactId: contact.id,
+              content: storedContent,
+            }),
+          );
+        }
+
         // Fire-and-forget AI auto-reply trigger. We don't `await` so the
         // webhook stays under Meta's 5s response budget; the processor
         // route handles its own DB writes + send. If automation is off

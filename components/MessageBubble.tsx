@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Download,
   FileText,
+  Flag,
   History,
   Loader2,
   MapPin,
@@ -842,6 +843,19 @@ export function MessageBubble({
           isOut ? (failed ? "text-rose-800" : "text-primary/70") : "text-muted-foreground",
         )}
       >
+        {message.is_flagged ? (
+          <span
+            title={
+              message.flagged_source === "ai"
+                ? "AI flagged for follow-up"
+                : "Flagged for follow-up"
+            }
+            className="mr-auto inline-flex items-center gap-0.5 text-amber-700"
+          >
+            <Flag className="h-2.5 w-2.5 fill-amber-500" />
+            {message.flagged_source === "ai" ? "AI" : null}
+          </span>
+        ) : null}
         <span>{formatTime(message.timestamp)}</span>
         {isOut ? <StatusTicks status={message.status} failed={failed} /> : null}
         {isOut && senderName ? <span className="ml-0.5">· {senderName}</span> : null}
@@ -992,6 +1006,11 @@ function BubbleActions({
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [flagged, setFlagged] = useState(!!message.is_flagged);
+
+  useEffect(() => {
+    setFlagged(!!message.is_flagged);
+  }, [message.id, message.is_flagged]);
 
   const isUnofficial = isUnofficialBpid(message.business_phone_number_id);
   const ageMin = (Date.now() - new Date(message.timestamp).getTime()) / 60_000;
@@ -1010,6 +1029,7 @@ function BubbleActions({
     !message.deleted_at &&
     (message.type === "text" ||
       ["image", "video", "audio", "document", "sticker"].includes(message.type));
+  const canFlag = !message.deleted_at && !message.id.startsWith("tmp-");
 
   async function retryFailed() {
     setBusy(true);
@@ -1022,6 +1042,41 @@ function BubbleActions({
       if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Retry failed");
+      setBusy(false);
+    }
+  }
+
+  async function toggleFlag() {
+    if (busy || !canFlag) return;
+    const next = !flagged;
+    setBusy(true);
+    setFlagged(next);
+    try {
+      const res = await fetch(`/api/messages/${message.id}/flag`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ flagged: next }),
+      });
+      const j = (await res.json()) as {
+        error?: string;
+        message?: Message;
+        contact_is_flagged?: boolean;
+      };
+      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      message.is_flagged = next;
+      message.flagged_source = next ? "manual" : null;
+      message.flagged_at = next ? new Date().toISOString() : null;
+      // Keep chat-level Flagged chip in sync.
+      const { emitContactFlagChanged } = await import("@/lib/contact-flag-events");
+      emitContactFlagChanged({
+        contactId: message.contact_id,
+        is_flagged: !!j.contact_is_flagged,
+        flagged_at: j.contact_is_flagged ? new Date().toISOString() : null,
+      });
+    } catch (e) {
+      setFlagged(!next);
+      setErr(e instanceof Error ? e.message : "Flag failed");
+    } finally {
       setBusy(false);
     }
   }
@@ -1043,6 +1098,23 @@ function BubbleActions({
         >
           <Reply className="h-3 w-3" />
         </button>
+        {canFlag ? (
+          <button
+            type="button"
+            onClick={() => void toggleFlag()}
+            disabled={busy}
+            title={flagged ? "Unflag message" : "Flag message for follow-up"}
+            aria-label={flagged ? "Unflag" : "Flag"}
+            className={cn(
+              "inline-flex h-6 w-6 items-center justify-center rounded-full transition disabled:opacity-50",
+              flagged
+                ? "text-amber-700 hover:bg-amber-50"
+                : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+            )}
+          >
+            <Flag className={cn("h-3 w-3", flagged && "fill-amber-500")} />
+          </button>
+        ) : null}
         {canRetry ? (
           <button
             type="button"

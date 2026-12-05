@@ -600,6 +600,29 @@ export async function POST(request: NextRequest) {
     .eq("id", contactId)
     .then(() => {}, () => {});
 
+  // Periskope "unflag on reply": any agent outbound clears flagged
+  // messages on this chat and drops the chat-level Flagged chip.
+  void (async () => {
+    try {
+      await admin
+        .from("messages")
+        .update({
+          is_flagged: false,
+          flagged_source: null,
+          flagged_at: null,
+        })
+        .eq("contact_id", contactId)
+        .eq("is_flagged", true);
+      await admin
+        .from("contacts")
+        .update({ is_flagged: false, flagged_at: null })
+        .eq("id", contactId)
+        .eq("is_flagged", true);
+    } catch {
+      /* ignore — flag columns may not be migrated yet */
+    }
+  })();
+
   // Log this outbound onto the CRM activity timeline. Fire-and-forget
   // — never block the send response on it. Lazy import keeps this
   // route's cold start fast when LSQ isn't configured.

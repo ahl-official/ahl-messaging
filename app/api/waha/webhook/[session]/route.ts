@@ -336,6 +336,28 @@ export async function POST(
       // Previously we only stamped automation_pending_at and waited for
       // the ~30s sweep, which made every WAHA flow reply feel delayed.
       if (!fromMe) {
+        // AI-flag inbound questions (Periskope parity) — look up the
+        // row we just upserted and mark it when the heuristic matches.
+        void (async () => {
+          try {
+            const { data: row } = await supabase
+              .from("messages")
+              .select("id")
+              .eq("wa_message_id", resolvedMsgId)
+              .maybeSingle();
+            const { maybeAiFlagInboundMessage } = await import(
+              "@/lib/message-flagging"
+            );
+            await maybeAiFlagInboundMessage(supabase, {
+              messageId: row?.id,
+              contactId: contact.id,
+              content: body_text || null,
+            });
+          } catch {
+            /* ignore */
+          }
+        })();
+
         const isAudio =
           msgType === "audio" ||
           ((payload.mimetype as string) || "").startsWith("audio/");

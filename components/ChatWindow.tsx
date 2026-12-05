@@ -869,11 +869,27 @@ export function ChatWindow({
         // row before this resolved, drop the optimistic instead of mapping
         // (otherwise both versions stay in state → React duplicate-key warn).
         setMessages((prev) => {
-          if (prev.some((m) => m.id === real.id)) {
-            return prev.filter((m) => m.id !== optimisticId);
+          const cleared = prev.map((m) =>
+            m.is_flagged
+              ? { ...m, is_flagged: false, flagged_source: null, flagged_at: null }
+              : m,
+          );
+          if (cleared.some((m) => m.id === real.id)) {
+            return cleared.filter((m) => m.id !== optimisticId);
           }
-          return prev.map((m) => (m.id === optimisticId ? real : m));
+          return cleared.map((m) => (m.id === optimisticId ? real : m));
         });
+        // Periskope unflag-on-reply — server cleared DB; sync chip + header.
+        if (contact.is_flagged) {
+          contact.is_flagged = false;
+          contact.flagged_at = null;
+          setFlagged(false);
+          emitContactFlagChanged({
+            contactId: contact.id,
+            is_flagged: false,
+            flagged_at: null,
+          });
+        }
       } catch (e) {
         // Bubble already marked failed above
         throw e;
