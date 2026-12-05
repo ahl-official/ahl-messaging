@@ -561,12 +561,23 @@ const PRICE_HANDOFF_REPLY =
 const HUMAN_HANDOFF_REPLY =
   "That's something our specialist should cover with you personally — I've flagged your chat for a human counselor who will take over shortly. Please keep your phone handy.";
 
+const COMPLAINT_HANDOFF_REPLY =
+  "I've opened a support case for your team and flagged this chat. A specialist will follow up with you shortly — please keep your phone handy.";
+
 /** User asks that must not be answered by AI — hand to a human. */
 export function looksLikeHumanHandoffAsk(text: string): boolean {
   const t = String(text ?? "").toLowerCase();
   if (!t.trim()) return false;
   if (
     /\b(price|pricing|cost|costs|kitna|paisa|charges?|fee|fees|emi|discount|offer rate|package (rate|cost|price)|how much|kya rate)\b/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  // Complaints / refunds / service cases — ticket + human, not bot chat.
+  if (
+    /\b(refund|complaint|complain|money\s+back|bad\s+experience|poor\s+service|shikayat|paise\s+wapas|service\s+request)\b/i.test(
       t,
     )
   ) {
@@ -1574,6 +1585,46 @@ export async function runAutomation(opts: {
       // so the existing log / send / persist path stays unchanged.
       aiResp = { text: guard.message, model: "offtopic-guard", promptTokens: 0, completionTokens: 0, durationMs: 0 };
     }
+
+    // Complaints / service requests → ticket + fixed handoff (no LLM chat).
+    if (!aiResp) {
+      const lastUser = [...history].reverse().find((m) => m.role === "user");
+      const lastText =
+        typeof lastUser?.content === "string" ? lastUser.content.trim() : "";
+      try {
+        const {
+          detectComplaintOrServiceRequest,
+          maybeAutoTicketComplaintOrServiceRequest,
+        } = await import("@/lib/complaint-detection");
+        const detection = detectComplaintOrServiceRequest(lastText);
+        if (detection) {
+          await maybeAutoTicketComplaintOrServiceRequest(admin, {
+            messageId: opts.triggerMessageId,
+            contactId: contact.id,
+            content: lastText,
+            businessPhoneNumberId: contact.business_phone_number_id,
+            isGroup: false,
+          });
+          await flagContactForHumanHandoff(
+            admin,
+            contact.id,
+            `auto_${detection.kind}`,
+          );
+          aiResp = {
+            text: COMPLAINT_HANDOFF_REPLY,
+            model: "complaint-detect",
+            promptTokens: 0,
+            completionTokens: 0,
+            durationMs: 0,
+          };
+        }
+      } catch (e) {
+        console.warn(
+          "[automation] complaint detect path failed:",
+          e instanceof Error ? e.message : e,
+        );
+      }
+    }
   }
 
   // CTWA / Facebook ad click payloads look like long tracking URLs
@@ -1733,16 +1784,47 @@ export async function runAutomation(opts: {
     await flagContactForHumanHandoff(admin, contact.id, "price_leak_in_ai_reply");
   }
 
-  // User asked for prices / confidential / deep company detail → force handoff.
+  // User asked for prices / complaints / confidential → force handoff.
   {
     const lastUser = [...history].reverse().find((m) => m.role === "user");
     const lastText =
       typeof lastUser?.content === "string" ? lastUser.content.trim() : "";
     if (looksLikeHumanHandoffAsk(lastText)) {
-      cleaned = looksLikePriceLeak(cleaned) || /\b(price|cost|kitna|paisa|emi)\b/i.test(lastText)
-        ? PRICE_HANDOFF_REPLY
-        : HUMAN_HANDOFF_REPLY;
-      await flagContactForHumanHandoff(admin, contact.id, "user_asked_handoff_topic");
+      const isComplaintOrRefund =
+        /\b(refund|complaint|complain|money\s+back|bad\s+experience|poor\s+service|shikayat|paise\s+wapas|service\s+request)\b/i.test(
+          lastText,
+        );
+      cleaned =
+        looksLikePriceLeak(cleaned) ||
+        /\b(price|cost|kitna|paisa|emi)\b/i.test(lastText)
+          ? PRICE_HANDOFF_REPLY
+          : isComplaintOrRefund
+            ? COMPLAINT_HANDOFF_REPLY
+            : HUMAN_HANDOFF_REPLY;
+      await flagContactForHumanHandoff(
+        admin,
+        contact.id,
+        isComplaintOrRefund ? "complaint_or_service_request" : "user_asked_handoff_topic",
+      );
+      if (isComplaintOrRefund) {
+        try {
+          const { maybeAutoTicketComplaintOrServiceRequest } = await import(
+            "@/lib/complaint-detection"
+          );
+          await maybeAutoTicketComplaintOrServiceRequest(admin, {
+            messageId: opts.triggerMessageId,
+            contactId: contact.id,
+            content: lastText,
+            businessPhoneNumberId: contact.business_phone_number_id,
+            isGroup: false,
+          });
+        } catch (e) {
+          console.warn(
+            "[automation] complaint auto-ticket failed:",
+            e instanceof Error ? e.message : e,
+          );
+        }
+      }
     }
   }
 

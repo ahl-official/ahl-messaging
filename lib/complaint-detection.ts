@@ -158,6 +158,12 @@ export async function maybeAutoTicketComplaintOrServiceRequest(
       .single();
 
     if (error || !created?.id) {
+      console.error(
+        "[complaint-detection] ticket insert failed:",
+        error?.message ?? "no row",
+        "messageId=",
+        opts.messageId,
+      );
       return { createdTicketId: null, detection };
     }
 
@@ -188,8 +194,15 @@ export async function maybeAutoTicketComplaintOrServiceRequest(
       kind: "status_change",
     });
 
+    console.log(
+      `[complaint-detection] auto-ticket ${ticketId} kind=${detection.kind} contact=${opts.contactId}`,
+    );
     return { createdTicketId: ticketId, detection };
-  } catch {
+  } catch (e) {
+    console.error(
+      "[complaint-detection] unexpected error:",
+      e instanceof Error ? e.message : e,
+    );
     return { createdTicketId: null, detection };
   }
 }
