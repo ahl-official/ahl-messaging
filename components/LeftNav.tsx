@@ -20,6 +20,7 @@ import {
   Zap,
   Settings,
   Target,
+  Ticket,
   Split,
   type LucideIcon,
 } from "lucide-react";
@@ -58,6 +59,7 @@ const items: NavItem[] = [
   { href: "/integrations/lsq",label: "CRM",  icon: Database,       enabled: true, matchPrefix: "/integrations/lsq", panel: "lsq" },
   { href: "/integrations/telephony", label: "Telephony", icon: Cable,     enabled: true, matchPrefix: "/integrations/telephony", panel: "telephony" },
   { href: "/tasks",           label: "Tasks",        icon: CheckCircle2,   enabled: true, panel: "tasks" },
+  { href: "/tickets",         label: "Tickets",      icon: Ticket,         enabled: true, panel: "tickets" },
   { href: "/reports",         label: "Reports",      icon: BarChart3,      enabled: true, panel: "reports" },
   { href: "/settings/targets",label: "Team KRA",     icon: Target,         enabled: true, matchPrefix: "/settings/targets", panel: "reports", leadOnly: true },
 ];

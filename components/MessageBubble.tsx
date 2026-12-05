@@ -17,6 +17,7 @@ import {
   PhoneCall,
   Reply,
   RotateCcw,
+  Ticket,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -35,6 +36,7 @@ import type { TemplateButton as TemplateButtonType } from "@/lib/types";
 import { MediaLightbox } from "@/components/MediaLightbox";
 import { AudioBubble } from "@/components/AudioBubble";
 import { CreateTaskModal } from "@/components/CreateTaskModal";
+import { CreateTicketModal } from "@/components/CreateTicketModal";
 import { usePermissions } from "@/components/PermissionsContext";
 import { useMemberName, useMembers } from "@/components/MembersContext";
 import { isAtLeast } from "@/lib/team-types";
@@ -1026,6 +1028,7 @@ function BubbleActions({
   const [err, setErr] = useState<string | null>(null);
   const [flagged, setFlagged] = useState(!!message.is_flagged);
   const [taskOpen, setTaskOpen] = useState(false);
+  const [ticketOpen, setTicketOpen] = useState(false);
 
   useEffect(() => {
     setFlagged(!!message.is_flagged);
@@ -1036,6 +1039,7 @@ function BubbleActions({
     isAtLeast(perms.role, "teammate") &&
     !message.deleted_at &&
     !message.id.startsWith("tmp-");
+  const canCreateTicket = canCreateTask;
 
   const isUnofficial = isUnofficialBpid(message.business_phone_number_id);
   const ageMin = (Date.now() - new Date(message.timestamp).getTime()) / 60_000;
@@ -1159,6 +1163,20 @@ function BubbleActions({
             <ListTodo className="h-3 w-3" />
           </button>
         ) : null}
+        {canCreateTicket ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setTicketOpen(true);
+            }}
+            title="Create ticket from this message"
+            aria-label="Create ticket"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+          >
+            <Ticket className="h-3 w-3" />
+          </button>
+        ) : null}
         {canRetry ? (
           <button
             type="button"
@@ -1218,6 +1236,24 @@ function BubbleActions({
             setTaskOpen(false);
             emitTasksChanged();
           }}
+        />
+      ) : null}
+
+      {ticketOpen ? (
+        <CreateTicketModal
+          defaultContactId={message.contact_id}
+          defaultBusinessPhoneNumberId={
+            message.business_phone_number_id ?? null
+          }
+          defaultSourceMessageId={
+            message.id.startsWith("tmp-") ? null : message.id
+          }
+          defaultDescription={taskDescriptionFromMessage(message)}
+          defaultTitle={
+            (message.content ?? "").trim().slice(0, 80) || "WhatsApp ticket"
+          }
+          onClose={() => setTicketOpen(false)}
+          onCreated={() => setTicketOpen(false)}
         />
       ) : null}
     </>
