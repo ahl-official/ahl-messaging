@@ -381,6 +381,8 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
   // "Unreplied" — customer's last message was inbound and we haven't
   // replied yet. Used to triage patients who are still waiting.
   const [unrepliedOnly, setUnrepliedOnly] = useState(false);
+  // Declared early — unreplied server walk depends on Groups chip state.
+  const [groupsView, setGroupsView] = useState(false);
   // "Flagged" — operator marked the chat for follow-up.
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [flaggedContacts, setFlaggedContacts] = useState<Contact[] | null>(null);
