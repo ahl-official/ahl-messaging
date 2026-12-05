@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Check,
@@ -1023,16 +1024,54 @@ function BubbleActions({
   onReply: (msg: Message) => void;
 }) {
   const perms = usePermissions();
+  const anchorRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [flagged, setFlagged] = useState(!!message.is_flagged);
   const [taskOpen, setTaskOpen] = useState(false);
   const [ticketOpen, setTicketOpen] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<{ left: number; top: number } | null>(
+    null,
+  );
 
   useEffect(() => {
     setFlagged(!!message.is_flagged);
   }, [message.id, message.is_flagged]);
+
+  // Right-click anywhere on the message bubble (parent relative box).
+  useEffect(() => {
+    const parent = anchorRef.current?.parentElement;
+    if (!parent) return;
+    const onCtx = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setCtxMenu({
+        left: Math.min(e.clientX, window.innerWidth - 200),
+        top: Math.min(e.clientY + 4, window.innerHeight - 220),
+      });
+    };
+    parent.addEventListener("contextmenu", onCtx);
+    return () => parent.removeEventListener("contextmenu", onCtx);
+  }, [message.id]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCtxMenu(null);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [ctxMenu]);
 
   const canCreateTask =
     !DEMO_MODE &&
@@ -1059,10 +1098,13 @@ function BubbleActions({
     (message.type === "text" ||
       ["image", "video", "audio", "document", "sticker"].includes(message.type));
   const canFlag = !message.deleted_at && !message.id.startsWith("tmp-");
+  const keepVisible =
+    !!ctxMenu || editing || taskOpen || ticketOpen || !!err || busy;
 
   async function retryFailed() {
     setBusy(true);
     setErr(null);
+    setCtxMenu(null);
     try {
       const res = await fetch(`/api/messages/${message.id}/retry`, {
         method: "POST",
@@ -1080,6 +1122,7 @@ function BubbleActions({
     const next = !flagged;
     setBusy(true);
     setFlagged(next);
+    setCtxMenu(null);
     try {
       const res = await fetch(`/api/messages/${message.id}/flag`, {
         method: "POST",
@@ -1110,19 +1153,31 @@ function BubbleActions({
     }
   }
 
+  function runReply() {
+    setCtxMenu(null);
+    onReply(message);
+  }
+
+  const menuItemClass =
+    "flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium transition hover:bg-secondary disabled:opacity-50";
+
   return (
     <>
-      {/* Always visible (not hover-only) — hover was unreliable on
-          touch / dense timelines and made Flag impossible to discover. */}
+      {/* Hover / focus actions — hidden until the message row is hovered,
+          focused, or a menu/dialog from these actions is open. */}
       <div
+        ref={anchorRef}
         className={cn(
-          "absolute -top-3 z-20 inline-flex items-center gap-0.5 rounded-full border bg-card px-1 py-0.5 shadow-md ring-1 ring-black/5",
+          "absolute -top-3 z-20 inline-flex items-center gap-0.5 rounded-full border bg-card px-1 py-0.5 shadow-md ring-1 ring-black/5 transition-opacity",
           isOut ? "right-2" : "left-2",
+          keepVisible
+            ? "opacity-100"
+            : "opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
         )}
       >
         <button
           type="button"
-          onClick={() => onReply(message)}
+          onClick={runReply}
           title="Reply"
           aria-label="Reply"
           className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-secondary hover:text-foreground"
@@ -1154,6 +1209,7 @@ function BubbleActions({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              setCtxMenu(null);
               setTaskOpen(true);
             }}
             title="Create task from this message"
@@ -1168,6 +1224,7 @@ function BubbleActions({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              setCtxMenu(null);
               setTicketOpen(true);
             }}
             title="Create ticket from this message"
@@ -1196,7 +1253,10 @@ function BubbleActions({
         {canEdit ? (
           <button
             type="button"
-            onClick={() => setEditing(true)}
+            onClick={() => {
+              setCtxMenu(null);
+              setEditing(true);
+            }}
             title="Edit (within 15 min)"
             aria-label="Edit"
             className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-secondary hover:text-foreground"
@@ -1215,6 +1275,99 @@ function BubbleActions({
           {err}
         </div>
       ) : null}
+
+      {ctxMenu && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              role="menu"
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{ left: ctxMenu.left, top: ctxMenu.top }}
+              className="fixed z-[80] w-48 overflow-hidden rounded-lg border bg-popover shadow-lg ring-1 ring-border"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={runReply}
+                className={menuItemClass}
+              >
+                <Reply className="h-3.5 w-3.5" />
+                Reply
+              </button>
+              {canFlag ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => void toggleFlag()}
+                  className={menuItemClass}
+                >
+                  <Flag
+                    className={cn(
+                      "h-3.5 w-3.5",
+                      flagged && "fill-amber-500 text-amber-700",
+                    )}
+                  />
+                  {flagged ? "Unflag" : "Flag"}
+                </button>
+              ) : null}
+              {canCreateTask ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCtxMenu(null);
+                    setTaskOpen(true);
+                  }}
+                  className={menuItemClass}
+                >
+                  <ListTodo className="h-3.5 w-3.5" />
+                  Create task
+                </button>
+              ) : null}
+              {canCreateTicket ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCtxMenu(null);
+                    setTicketOpen(true);
+                  }}
+                  className={menuItemClass}
+                >
+                  <Ticket className="h-3.5 w-3.5" />
+                  Create ticket
+                </button>
+              ) : null}
+              {canRetry ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => void retryFailed()}
+                  className={cn(menuItemClass, "text-rose-700")}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Retry send
+                </button>
+              ) : null}
+              {canEdit ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCtxMenu(null);
+                    setEditing(true);
+                  }}
+                  className={menuItemClass}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit
+                </button>
+              ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
 
       {editing ? (
         <EditMessageDialog

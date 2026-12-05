@@ -562,14 +562,15 @@ async function processWebhook(body: WAWebhookBody) {
           console.error("[webhook] insert message failed:", insertErr.message);
         }
 
-        // Periskope-style AI flagging: mark inbound questions / urgent
-        // asks so they surface under the Flagged inbox chip.
+        // Periskope-style AI flagging + complaint/service-request tickets.
         if (insertedRow?.id) {
-          void import("@/lib/message-flagging").then(({ maybeAiFlagInboundMessage }) =>
-            maybeAiFlagInboundMessage(supabase, {
+          void import("@/lib/message-flagging").then(({ runInboundMessageIntelligence }) =>
+            runInboundMessageIntelligence(supabase, {
               messageId: insertedRow.id as string,
               contactId: contact.id,
               content: storedContent,
+              businessPhoneNumberId: businessPhoneNumberId ?? null,
+              isGroup: false,
             }),
           );
         }

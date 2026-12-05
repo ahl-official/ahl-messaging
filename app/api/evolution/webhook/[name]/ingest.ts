@@ -218,7 +218,7 @@ export async function handleMessageUpsert(
       })
       .eq("id", contact.id);
 
-    // Periskope-style AI flagging on inbound questions / urgent asks.
+    // AI flag questions + auto-ticket complaints/service requests (DM + groups).
     if (direction === "inbound") {
       void (async () => {
         try {
@@ -227,13 +227,15 @@ export async function handleMessageUpsert(
             .select("id")
             .eq("wa_message_id", id)
             .maybeSingle();
-          const { maybeAiFlagInboundMessage } = await import(
+          const { runInboundMessageIntelligence } = await import(
             "@/lib/message-flagging"
           );
-          await maybeAiFlagInboundMessage(admin, {
+          await runInboundMessageIntelligence(admin, {
             messageId: row?.id,
             contactId: contact.id,
             content,
+            businessPhoneNumberId: bpid,
+            isGroup,
           });
         } catch {
           /* ignore */

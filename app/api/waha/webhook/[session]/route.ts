@@ -406,12 +406,9 @@ export async function POST(
         }
       }
 
-      // Trigger flows + AI — 1:1 inbound only (not groups).
-      // Previously we only stamped automation_pending_at and waited for
-      // the ~30s sweep, which made every WAHA flow reply feel delayed.
-      if (!fromMe && !isGroup) {
-        // AI-flag inbound questions (Periskope parity) — look up the
-        // row we just upserted and mark it when the heuristic matches.
+      // Smart detect (flag + complaint/SR tickets) — DM and groups.
+      // Auto-reply flows stay 1:1 only (not groups).
+      if (!fromMe) {
         void (async () => {
           try {
             const { data: row } = await supabase
@@ -419,42 +416,48 @@ export async function POST(
               .select("id")
               .eq("wa_message_id", resolvedMsgId)
               .maybeSingle();
-            const { maybeAiFlagInboundMessage } = await import(
+            const { runInboundMessageIntelligence } = await import(
               "@/lib/message-flagging"
             );
-            await maybeAiFlagInboundMessage(supabase, {
+            await runInboundMessageIntelligence(supabase, {
               messageId: row?.id,
               contactId: contact.id,
               content: body_text || null,
+              businessPhoneNumberId: bpid,
+              isGroup,
             });
           } catch {
             /* ignore */
           }
         })();
 
-        const isAudio =
-          msgType === "audio" ||
-          ((payload.mimetype as string) || "").startsWith("audio/");
-        if (!isAudio) {
-          const { kickInboundAutomation } = await import("@/lib/kick-inbound-automation");
-          void kickInboundAutomation({
-            contactId: contact.id,
-            waId: contactWaId,
-            bpid,
-            inboundText: (body_text || "").trim(),
-            inboundType: msgType,
-            inboundMediaUrl: null,
-          }).catch((e) => {
-            console.error(
-              "[waha-webhook] kickInboundAutomation failed:",
-              e instanceof Error ? e.message : e,
+        if (!isGroup) {
+          const isAudio =
+            msgType === "audio" ||
+            ((payload.mimetype as string) || "").startsWith("audio/");
+          if (!isAudio) {
+            const { kickInboundAutomation } = await import(
+              "@/lib/kick-inbound-automation"
             );
-          });
-        } else {
-          await supabase
-            .from("contacts")
-            .update({ automation_pending_at: now })
-            .eq("id", contact.id);
+            void kickInboundAutomation({
+              contactId: contact.id,
+              waId: contactWaId,
+              bpid,
+              inboundText: (body_text || "").trim(),
+              inboundType: msgType,
+              inboundMediaUrl: null,
+            }).catch((e) => {
+              console.error(
+                "[waha-webhook] kickInboundAutomation failed:",
+                e instanceof Error ? e.message : e,
+              );
+            });
+          } else {
+            await supabase
+              .from("contacts")
+              .update({ automation_pending_at: now })
+              .eq("id", contact.id);
+          }
         }
       }
 

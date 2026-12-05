@@ -6,9 +6,13 @@
  *     is auto-flagged (flagged_source = 'ai') so it lands under the
  *     Flagged inbox chip until an agent replies (unflag-on-reply) or
  *     clears it manually.
+ *
+ * Complaints / service requests also auto-open tickets (DM + groups)
+ * via lib/complaint-detection — see runInboundMessageIntelligence.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { maybeAutoTicketComplaintOrServiceRequest } from "@/lib/complaint-detection";
 
 /** Heuristic matching Periskope's "external question" AI flagging. */
 export function shouldAiFlagInbound(content: string | null | undefined): boolean {
@@ -79,4 +83,32 @@ export async function maybeAiFlagInboundMessage(
   } catch {
     /* migrations may be pending */
   }
+}
+
+/**
+ * Inbound intelligence used by Meta / WAHA / Evolution webhooks:
+ * question flagging + complaint/service-request auto-ticket (DM + groups).
+ */
+export async function runInboundMessageIntelligence(
+  admin: SupabaseClient,
+  opts: {
+    messageId: string | null | undefined;
+    contactId: string;
+    content: string | null | undefined;
+    businessPhoneNumberId?: string | null;
+    isGroup?: boolean;
+  },
+): Promise<void> {
+  await maybeAiFlagInboundMessage(admin, {
+    messageId: opts.messageId,
+    contactId: opts.contactId,
+    content: opts.content,
+  });
+  await maybeAutoTicketComplaintOrServiceRequest(admin, {
+    messageId: opts.messageId,
+    contactId: opts.contactId,
+    content: opts.content,
+    businessPhoneNumberId: opts.businessPhoneNumberId,
+    isGroup: opts.isGroup,
+  });
 }
