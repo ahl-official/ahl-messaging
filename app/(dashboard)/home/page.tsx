@@ -87,13 +87,19 @@ export default async function HomePage() {
   // what they'd see in the inbox).
   const perms = await getEffectivePermissionsFor(member);
   const stats = await getHomeStats(perms.allowed_number_ids);
-  const brief = await getHomeBrief({
-    userId: member.user_id,
-    email: member.email,
-    teamMemberId: member.id,
-    allowedBpids: perms.allowed_number_ids,
-    windowsClosingSoon: stats.windowsExpiringSoon,
-  });
+  const brief = member.user_id
+    ? await getHomeBrief({
+        userId: member.user_id,
+        email: member.email,
+        teamMemberId: member.id,
+        allowedBpids: perms.allowed_number_ids,
+        windowsClosingSoon: stats.windowsExpiringSoon,
+      })
+    : {
+        myUnreplied: 0,
+        tasksDueToday: 0,
+        windowsClosingSoon: stats.windowsExpiringSoon,
+      };
 
   const fullName = member.full_name?.trim() || member.email;
   const firstName =
