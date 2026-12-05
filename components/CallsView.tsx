@@ -708,12 +708,19 @@ function CallDetail({
             label="Started ringing"
             when={call.start_at}
             tone="text-amber-700"
+            dot="amber"
           />
           {call.accepted_at ? (
             <TimelineRow
               label="Answered"
               when={call.accepted_at}
               tone="text-primary"
+              dot="primary"
+              detail={
+                call.ring_seconds != null
+                  ? `rang ${fmtDuration(call.ring_seconds)}`
+                  : elapsedLabel(call.start_at, call.accepted_at)
+              }
             />
           ) : null}
           {call.end_at ? (
@@ -727,6 +734,14 @@ function CallDetail({
               }
               when={call.end_at}
               tone="text-rose-700"
+              dot="rose"
+              detail={
+                wasAnswered && call.duration_seconds != null
+                  ? `talk ${fmtDuration(call.duration_seconds)}`
+                  : call.accepted_at
+                    ? elapsedLabel(call.accepted_at, call.end_at)
+                    : elapsedLabel(call.start_at, call.end_at)
+              }
             />
           ) : null}
         </ol>
@@ -1101,28 +1116,44 @@ function BigTile({
   );
 }
 
+function elapsedLabel(fromIso: string, toIso: string): string | null {
+  const a = new Date(fromIso).getTime();
+  const b = new Date(toIso).getTime();
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return null;
+  return fmtDuration(Math.round((b - a) / 1000));
+}
+
 function TimelineRow({
   label,
   when,
   tone,
+  dot,
+  detail,
 }: {
   label: string;
   when: string;
   tone: string;
+  dot: "amber" | "primary" | "rose";
+  detail?: string | null;
 }) {
   return (
     <li className="flex items-center justify-between gap-3 text-xs">
-      <span className={cn("inline-flex items-center gap-2", tone)}>
+      <span className={cn("inline-flex min-w-0 items-center gap-2", tone)}>
         <span
-          className={cn("inline-block h-1.5 w-1.5 rounded-full", {
-            "bg-amber-500": tone.includes("amber"),
-            "bg-primary": tone.includes("emerald"),
-            "bg-rose-500": tone.includes("rose"),
+          className={cn("inline-block h-1.5 w-1.5 shrink-0 rounded-full", {
+            "bg-amber-500": dot === "amber",
+            "bg-primary": dot === "primary",
+            "bg-rose-500": dot === "rose",
           })}
         />
         <span className="font-medium">{label}</span>
+        {detail ? (
+          <span className="truncate rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+            {detail}
+          </span>
+        ) : null}
       </span>
-      <span className="font-mono text-[11px] text-muted-foreground">
+      <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
         {new Date(when).toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
