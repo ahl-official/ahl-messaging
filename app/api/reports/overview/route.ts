@@ -70,6 +70,14 @@ interface OverviewResponse {
     new_contacts: number;
     unread_now: number;
     open_chats: number;
+    /** Waiting on us — last message is inbound (1:1). */
+    unreplied_now: number;
+    /** Unreplied aging by last_message_at. */
+    unreplied_aging: {
+      under_10m: number;
+      from_10_to_60m: number;
+      over_60m: number;
+    };
     avg_response_minutes: number | null;
   };
   daily: DailyBucket[];
@@ -144,6 +152,20 @@ export async function GET(request: NextRequest) {
     .from("contacts")
     .select("id", { count: "exact", head: true })
     .eq("status", "open");
+  // Waiting on us — last message inbound, 1:1 only (groups are ops noise).
+  let unrepliedQ = admin
+    .from("contacts")
+    .select("id", { count: "exact", head: true })
+    .eq("last_message_direction", "inbound")
+    .or("is_group.is.null,is_group.eq.false");
+  // Aging samples — last_message_at for unreplied 1:1 (cap for speed).
+  let unrepliedAgeQ = admin
+    .from("contacts")
+    .select("last_message_at")
+    .eq("last_message_direction", "inbound")
+    .or("is_group.is.null,is_group.eq.false")
+    .order("last_message_at", { ascending: true })
+    .limit(5_000);
   // Magic messages = the outbound utility template that punches through the
   // 24h window (type='template', template_name='magic_message').
   let magicQ = admin
@@ -160,6 +182,8 @@ export async function GET(request: NextRequest) {
     newContactsQ = newContactsQ.in("business_phone_number_id", scopeBpids);
     unreadQ = unreadQ.in("business_phone_number_id", scopeBpids);
     openQ = openQ.in("business_phone_number_id", scopeBpids);
+    unrepliedQ = unrepliedQ.in("business_phone_number_id", scopeBpids);
+    unrepliedAgeQ = unrepliedAgeQ.in("business_phone_number_id", scopeBpids);
     magicQ = magicQ.in("business_phone_number_id", scopeBpids);
   }
 
@@ -222,6 +246,8 @@ export async function GET(request: NextRequest) {
     newContactsRes,
     unreadRes,
     openRes,
+    unrepliedRes,
+    unrepliedAgeRes,
     magicRes,
     dailyRes,
     numbersRes,
@@ -234,6 +260,8 @@ export async function GET(request: NextRequest) {
     newContactsQ,
     unreadQ,
     openQ,
+    unrepliedQ,
+    unrepliedAgeQ,
     magicQ,
     dailyQ,
     numbersQ,
@@ -241,6 +269,23 @@ export async function GET(request: NextRequest) {
     tagsQ,
     rtQ,
   ]);
+
+  const nowMs = Date.now();
+  let under10 = 0;
+  let from10to60 = 0;
+  let over60 = 0;
+  for (const row of (unrepliedAgeRes.data ?? []) as Array<{
+    last_message_at: string | null;
+  }>) {
+    const t = row.last_message_at
+      ? new Date(row.last_message_at).getTime()
+      : NaN;
+    if (!Number.isFinite(t)) continue;
+    const mins = (nowMs - t) / 60_000;
+    if (mins < 10) under10 += 1;
+    else if (mins < 60) from10to60 += 1;
+    else over60 += 1;
+  }
 
   // ---- Process daily + peak hours ----
   const dailyByDate = new Map<string, DailyBucket>();
@@ -452,6 +497,12 @@ export async function GET(request: NextRequest) {
       new_contacts: newContactsRes.count ?? 0,
       unread_now: unreadRes.count ?? 0,
       open_chats: openRes.count ?? 0,
+      unreplied_now: unrepliedRes.count ?? 0,
+      unreplied_aging: {
+        under_10m: under10,
+        from_10_to_60m: from10to60,
+        over_60m: over60,
+      },
       avg_response_minutes: avgResponseMinutes,
     },
     daily,

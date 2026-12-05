@@ -188,6 +188,17 @@ function contactIsMine(c: Contact, userId: string | null, emailLower: string): b
   return false;
 }
 
+/** Compact wait label for unreplied rows (e.g. "12m", "2h", "1d"). */
+function formatWaitShort(iso: string, nowMs: number): string {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return "—";
+  const mins = Math.max(0, Math.floor((nowMs - t) / 60_000));
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 48) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
 export function ContactList({ initialContacts, selectedId, onSelect, currentUserId, currentUserEmail = null, businessNumbersById, stageFilter = null }: Props) {
   // Normalised once — "Mine" matches the CRM lead owner by lower-cased email.
   const myEmail = (currentUserEmail ?? "").trim().toLowerCase();
@@ -426,8 +437,13 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
     setUnrepliedContacts([]);
     (async () => {
       const all: Contact[] = [];
+      // Groups + Unreplied → only group chats waiting; else 1:1 unreplied.
+      const groupsQs = groupsView ? "&groups=1" : "&groups=0";
       for (let off = 0; off < 40000; off += 200) {
-        const res = await fetch(`/api/contacts?unreplied=1&offset=${off}`, { cache: "no-store" });
+        const res = await fetch(
+          `/api/contacts?unreplied=1${groupsQs}&offset=${off}`,
+          { cache: "no-store" },
+        );
         if (!res.ok) break;
         const json = (await res.json()) as { contacts?: Contact[]; hasMore?: boolean };
         if (cancelled) return;
@@ -443,7 +459,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
     return () => {
       cancelled = true;
     };
-  }, [unrepliedOnly]);
+  }, [unrepliedOnly, groupsView]);
 
   // Pull every chat assigned to this user when the "Mine" chip is on — walks
   // pages so it covers all assigned leads, not just the loaded slice.
@@ -1189,8 +1205,13 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
           ((c.lsq_prospect_id ?? "").toLowerCase() === q));
       if (exactHit) return true;
 
-      // The status / assignee / unread / stage / label filters apply to
-      // the normal chat views only — groups are a flat read-only list.
+      // Unreplied applies in both 1:1 and Groups views (Elma #6).
+      if (unrepliedOnly) {
+        if (c.last_message_direction !== "inbound") return false;
+      }
+
+      // Status / assignee / unread / stage / label — 1:1 views only.
+      // Groups stay a flat list aside from unreplied above.
       if (!groupsView) {
         // Status — a real-time window check overrides the stored
         // `c.status` so chats whose 24h window just expired land in
@@ -1213,13 +1234,6 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
         if (unreadOnly) {
           if ((c.unread_count ?? 0) <= 0) return false;
           if (isContactWindowClosed(c, now)) return false;
-        }
-        // Unreplied — the customer's last message is still unanswered.
-        // ANY window (closed ones just need a Magic Message) — the agent
-        // wants to see every client who's waiting, not only the few whose
-        // 24h window happens to be open.
-        if (unrepliedOnly) {
-          if (c.last_message_direction !== "inbound") return false;
         }
         // Flagged — follow-up queue (server source already flagged-only;
         // keep the predicate so live unflag drops the row immediately).
@@ -2233,7 +2247,16 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
                         >
                           {c.last_message_preview ? interaktTemplatePreview(c.last_message_preview) : "—"}
                         </span>
-                        {awaitingReply ? (
+                        {unrepliedOnly &&
+                        c.last_message_direction === "inbound" &&
+                        c.last_message_at ? (
+                          <span
+                            className="inline-flex shrink-0 items-center rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-rose-800 ring-1 ring-inset ring-rose-200"
+                            title="Time since last customer message"
+                          >
+                            waiting {formatWaitShort(c.last_message_at, now)}
+                          </span>
+                        ) : awaitingReply ? (
                           <span
                             className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary ring-1 ring-primary/20"
                             title="Customer is waiting for a reply"

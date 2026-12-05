@@ -3,7 +3,12 @@ import { HomeView } from "@/components/HomeView";
 import { DEMO_MODE } from "@/lib/demo";
 import { getCurrentMember } from "@/lib/team";
 import { canViewPanel, getEffectivePermissionsFor } from "@/lib/permissions";
-import { getHomeStats, type HomeStats } from "@/lib/home-stats";
+import {
+  getHomeBrief,
+  getHomeStats,
+  type HomeBrief,
+  type HomeStats,
+} from "@/lib/home-stats";
 
 export const dynamic = "force-dynamic";
 
@@ -52,11 +57,18 @@ const DEMO_STATS: HomeStats = {
   ],
 };
 
+const DEMO_BRIEF: HomeBrief = {
+  myUnreplied: 2,
+  tasksDueToday: 1,
+  windowsClosingSoon: 1,
+};
+
 export default async function HomePage() {
   if (DEMO_MODE) {
     return (
       <HomeView
         stats={DEMO_STATS}
+        brief={DEMO_BRIEF}
         memberName="Demo User"
         memberFirstName="Demo"
         role="owner"
@@ -75,6 +87,13 @@ export default async function HomePage() {
   // what they'd see in the inbox).
   const perms = await getEffectivePermissionsFor(member);
   const stats = await getHomeStats(perms.allowed_number_ids);
+  const brief = await getHomeBrief({
+    userId: member.user_id,
+    email: member.email,
+    teamMemberId: member.id,
+    allowedBpids: perms.allowed_number_ids,
+    windowsClosingSoon: stats.windowsExpiringSoon,
+  });
 
   const fullName = member.full_name?.trim() || member.email;
   const firstName =
@@ -83,6 +102,7 @@ export default async function HomePage() {
   return (
     <HomeView
       stats={stats}
+      brief={brief}
       memberName={fullName}
       memberFirstName={firstName}
       role={member.role}

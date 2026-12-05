@@ -17,8 +17,10 @@ import {
   ArrowUpRight,
   Calendar,
   Clock,
+  Hourglass,
   Inbox,
   Loader2,
+  MessageCircleWarning,
   RefreshCw,
   Sparkles,
   Tag,
@@ -40,6 +42,12 @@ interface Overview {
     new_contacts: number;
     unread_now: number;
     open_chats: number;
+    unreplied_now: number;
+    unreplied_aging: {
+      under_10m: number;
+      from_10_to_60m: number;
+      over_60m: number;
+    };
     avg_response_minutes: number | null;
   };
   daily: Array<{ date: string; inbound: number; outbound: number }>;
@@ -335,6 +343,11 @@ function FilterBar({
 // =================================================================== //
 
 function KpiStrip({ kpis }: { kpis: Overview["kpis"] }) {
+  const aging = kpis.unreplied_aging ?? {
+    under_10m: 0,
+    from_10_to_60m: 0,
+    over_60m: 0,
+  };
   const cards = [
     {
       label: "Inbound",
@@ -373,6 +386,12 @@ function KpiStrip({ kpis }: { kpis: Overview["kpis"] }) {
       accent: "teal" as const,
     },
     {
+      label: "Unreplied now",
+      value: NUM(kpis.unreplied_now ?? 0),
+      icon: MessageCircleWarning,
+      accent: "rose" as const,
+    },
+    {
       label: "Avg response",
       value:
         kpis.avg_response_minutes === null
@@ -383,10 +402,26 @@ function KpiStrip({ kpis }: { kpis: Overview["kpis"] }) {
     },
   ];
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
-      {cards.map((c) => (
-        <KpiCard key={c.label} {...c} />
-      ))}
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
+        {cards.map((c) => (
+          <KpiCard key={c.label} {...c} />
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-[11px] text-muted-foreground">
+        <Hourglass className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+        <span className="font-semibold text-foreground">Unreplied wait</span>
+        <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800 ring-1 ring-inset ring-emerald-200">
+          {"<10m"} · {aging.under_10m}
+        </span>
+        <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-900 ring-1 ring-inset ring-amber-200">
+          10–60m · {aging.from_10_to_60m}
+        </span>
+        <span className="rounded-full bg-rose-50 px-2 py-0.5 font-medium text-rose-800 ring-1 ring-inset ring-rose-200">
+          {">60m"} · {aging.over_60m}
+        </span>
+        <span className="text-muted-foreground/80">1:1 chats waiting on a reply</span>
+      </div>
     </div>
   );
 }

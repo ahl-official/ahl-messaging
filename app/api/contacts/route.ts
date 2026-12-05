@@ -35,6 +35,9 @@ export async function GET(request: NextRequest) {
   // message is inbound), regardless of the 24h window. Server-side so the
   // count/list cover ALL such chats, not just the loaded page.
   const unrepliedParam = request.nextUrl.searchParams.get("unreplied") === "1";
+  // When paired with unreplied (or alone): restrict to WhatsApp groups
+  // (`is_group`) vs 1:1. `groups=0` forces 1:1 only.
+  const groupsParam = request.nextUrl.searchParams.get("groups");
   // "Mine" — contacts assigned to the calling user. Server-side so the list
   // covers EVERY assigned lead, not just the loaded page (contacts.assigned_to
   // stores the auth user id, same value the client compares against).
@@ -96,6 +99,15 @@ export async function GET(request: NextRequest) {
   }
   if (unrepliedParam) {
     query = query.eq("last_message_direction", "inbound");
+  }
+  if (groupsParam === "1") {
+    query = query.eq("is_group", true);
+  } else if (groupsParam === "0" || (unrepliedParam && groupsParam !== "1")) {
+    // Default unreplied walk stays 1:1 so Groups chip isn't flooded;
+    // pass groups=1 when the operator combines Groups + Unreplied.
+    if (unrepliedParam) {
+      query = query.or("is_group.is.null,is_group.eq.false");
+    }
   }
   if (flaggedParam) {
     query = query.eq("is_flagged", true);

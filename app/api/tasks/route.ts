@@ -174,11 +174,11 @@ interface PostBody {
 export async function POST(request: NextRequest) {
   const member = await getCurrentMember();
   if (!member) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!isAtLeast(member.role, "admin")) {
-    return NextResponse.json(
-      { error: "Admins / superadmins / owner only" },
-      { status: 403 },
-    );
+  // Any signed-in teammate can create a task from chat (Phase 2
+  // task-from-message). Management of others' tasks stays role-gated
+  // on PATCH/DELETE.
+  if (!isAtLeast(member.role, "teammate")) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   let body: PostBody;

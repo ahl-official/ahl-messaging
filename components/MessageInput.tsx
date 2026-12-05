@@ -166,9 +166,19 @@ export function MessageInput({
     if (slashQuery === null || !quickReplies) return [];
     const q = slashQuery.toLowerCase();
     if (!q) return quickReplies.slice(0, 8);
-    return quickReplies.filter((qr) => qr.shortcut.toLowerCase().startsWith(q)).slice(0, 8);
+    return quickReplies
+      .filter(
+        (qr) =>
+          qr.shortcut.toLowerCase().includes(q) ||
+          (qr.body ?? "").toLowerCase().includes(q),
+      )
+      .slice(0, 8);
   })();
-  const slashOpen = slashQuery !== null && slashSuggestions.length > 0;
+  // Keep the popover open while typing `/…` even with zero matches so we
+  // can show an empty-state link to create a quick reply.
+  const slashMenuOpen =
+    slashQuery !== null && quickReplies !== null;
+  const slashOpen = slashMenuOpen && slashSuggestions.length > 0;
 
   const isNote = mode === "note";
 
@@ -311,28 +321,30 @@ export function MessageInput({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    // Slash-autocomplete keys (only when popover is open + has matches).
-    if (slashOpen) {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setSlashIdx((i) => Math.min(i + 1, slashSuggestions.length - 1));
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setSlashIdx((i) => Math.max(i - 1, 0));
-        return;
-      }
-      if (e.key === "Enter" || e.key === "Tab") {
-        e.preventDefault();
-        const pick = slashSuggestions[slashIdx];
-        if (pick) applyQuickReply(pick);
-        return;
-      }
+    // Slash-autocomplete keys when the `/…` menu is open.
+    if (slashMenuOpen) {
       if (e.key === "Escape") {
         e.preventDefault();
         setSlashQuery(null);
         return;
+      }
+      if (slashOpen) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          setSlashIdx((i) => Math.min(i + 1, slashSuggestions.length - 1));
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          setSlashIdx((i) => Math.max(i - 1, 0));
+          return;
+        }
+        if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          const pick = slashSuggestions[slashIdx];
+          if (pick) applyQuickReply(pick);
+          return;
+        }
       }
     }
     if (e.key === "Enter" && !e.shiftKey) {
@@ -668,38 +680,59 @@ export function MessageInput({
             )}
           />
 
-          {!isNote && slashOpen ? (
+          {!isNote && slashMenuOpen ? (
             <div className="absolute bottom-full left-0 right-0 mb-2 z-40 max-h-64 overflow-auto rounded-lg border bg-card shadow-xl">
               <div className="border-b px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Quick replies · ↑↓ to navigate, Enter to insert
               </div>
-              <ul>
-                {slashSuggestions.map((qr, i) => (
-                  <li key={qr.id}>
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        // Prevent textarea blur (which would close the popover
-                        // before our click handler fires).
-                        e.preventDefault();
-                        applyQuickReply(qr);
-                      }}
-                      onMouseEnter={() => setSlashIdx(i)}
-                      className={cn(
-                        "flex w-full flex-col gap-0.5 px-3 py-2 text-left transition",
-                        i === slashIdx ? "bg-primary/10" : "hover:bg-secondary",
-                      )}
-                    >
-                      <code className="self-start rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary ring-1 ring-primary/25">
-                        /{qr.shortcut}
-                      </code>
-                      <span className="line-clamp-2 text-xs text-foreground/80">
-                        {qr.body}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              {slashSuggestions.length === 0 ? (
+                <div className="space-y-1.5 px-3 py-3 text-xs text-muted-foreground">
+                  <p>
+                    No quick replies match
+                    {slashQuery ? (
+                      <>
+                        {" "}
+                        <code className="rounded bg-secondary px-1">/{slashQuery}</code>
+                      </>
+                    ) : null}
+                    .
+                  </p>
+                  <a
+                    href="/quick-replies"
+                    className="inline-flex font-semibold text-primary hover:underline"
+                  >
+                    Create one in Quick replies →
+                  </a>
+                </div>
+              ) : (
+                <ul>
+                  {slashSuggestions.map((qr, i) => (
+                    <li key={qr.id}>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          // Prevent textarea blur (which would close the popover
+                          // before our click handler fires).
+                          e.preventDefault();
+                          applyQuickReply(qr);
+                        }}
+                        onMouseEnter={() => setSlashIdx(i)}
+                        className={cn(
+                          "flex w-full flex-col gap-0.5 px-3 py-2 text-left transition",
+                          i === slashIdx ? "bg-primary/10" : "hover:bg-secondary",
+                        )}
+                      >
+                        <code className="self-start rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary ring-1 ring-primary/25">
+                          /{qr.shortcut}
+                        </code>
+                        <span className="line-clamp-2 text-xs text-foreground/80">
+                          {qr.body}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           ) : null}
         </div>

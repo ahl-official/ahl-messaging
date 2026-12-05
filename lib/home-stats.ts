@@ -381,3 +381,61 @@ export async function getHomeStats(
   }
   return result;
 }
+
+/** Lite daily brief for the signed-in member — cheap head counts only. */
+export interface HomeBrief {
+  myUnreplied: number;
+  tasksDueToday: number;
+  windowsClosingSoon: number;
+}
+
+export async function getHomeBrief(opts: {
+  userId: string;
+  email: string;
+  teamMemberId: string;
+  allowedBpids: string[] | null;
+  windowsClosingSoon: number;
+}): Promise<HomeBrief> {
+  const supabase = await createServerClient();
+  const email = opts.email.trim().toLowerCase();
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date();
+  end.setHours(23, 59, 59, 999);
+
+  let unrepliedQ = supabase
+    .from("contacts")
+    .select("id", { count: "exact", head: true })
+    .eq("last_message_direction", "inbound")
+    .or("is_group.is.null,is_group.eq.false");
+  // Mine = dashboard assignee OR LSQ owner email.
+  unrepliedQ = unrepliedQ.or(
+    `assigned_to.eq.${opts.userId},lsq_owner_email.eq.${email}`,
+  );
+  if (opts.allowedBpids !== null) {
+    if (opts.allowedBpids.length === 0) {
+      return {
+        myUnreplied: 0,
+        tasksDueToday: 0,
+        windowsClosingSoon: opts.windowsClosingSoon,
+      };
+    }
+    unrepliedQ = unrepliedQ.in("business_phone_number_id", opts.allowedBpids);
+  }
+
+  const tasksQ = supabase
+    .from("tasks")
+    .select("id", { count: "exact", head: true })
+    .eq("assigned_to", opts.teamMemberId)
+    .in("status", ["open", "in_progress", "blocked"])
+    .gte("due_at", start.toISOString())
+    .lte("due_at", end.toISOString());
+
+  const [unrepliedRes, tasksRes] = await Promise.all([unrepliedQ, tasksQ]);
+
+  return {
+    myUnreplied: unrepliedRes.count ?? 0,
+    tasksDueToday: tasksRes.count ?? 0,
+    windowsClosingSoon: opts.windowsClosingSoon,
+  };
+}

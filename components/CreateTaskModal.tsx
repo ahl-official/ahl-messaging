@@ -78,14 +78,17 @@ export function CreateTaskModal({
   defaultContactId,
   defaultBusinessPhoneNumberId,
   contactLabel,
+  defaultDescription = "",
 }: {
   onClose: () => void;
   onCreated: () => void;
   defaultContactId?: string | null;
   defaultBusinessPhoneNumberId?: string | null;
   contactLabel?: string | null;
+  /** Prefill when opening from a chat message bubble. */
+  defaultDescription?: string;
 }) {
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(defaultDescription);
   const [assignedTo, setAssignedTo] = useState<string>("");
   const [priority, setPriority] = useState<Priority>("normal");
   const [dueAt, setDueAt] = useState<string>("");

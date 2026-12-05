@@ -21,7 +21,9 @@ import {
   Clock,
   Hash,
   Inbox,
+  CheckSquare,
   MessageCircle,
+  MessageCircleWarning,
   Phone,
   RefreshCcw,
   Sparkles,
@@ -30,10 +32,11 @@ import {
 import { cn } from "@/lib/utils";
 import { useNameOrPhoneMasker } from "@/components/PermissionsContext";
 import { ROLE_LABEL, type Role } from "@/lib/team-types";
-import type { HomeStats } from "@/lib/home-stats";
+import type { HomeBrief, HomeStats } from "@/lib/home-stats";
 
 interface Props {
   stats: HomeStats;
+  brief?: HomeBrief | null;
   memberName: string;
   memberFirstName: string;
   role: Role;
@@ -77,7 +80,13 @@ const kpiSection: Variants = {
   },
 };
 
-export function HomeView({ stats, memberName, memberFirstName, role }: Props) {
+export function HomeView({
+  stats,
+  brief = null,
+  memberName,
+  memberFirstName,
+  role,
+}: Props) {
   const router = useRouter();
   const maskName = useNameOrPhoneMasker();
   const [refreshing, setRefreshing] = useState(false);
@@ -145,7 +154,7 @@ export function HomeView({ stats, memberName, memberFirstName, role }: Props) {
                 </span>
               </h1>
               <p className="mt-2 max-w-2xl text-sm text-white/80">
-                Here&apos;s what your team needs to handle today.
+                Here&apos;s what you need to handle today.
               </p>
             </div>
             <button
@@ -158,8 +167,35 @@ export function HomeView({ stats, memberName, memberFirstName, role }: Props) {
             </button>
           </div>
 
+          {/* Daily brief lite — personal unreplied / tasks / windows. */}
+          {brief ? (
+            <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <BriefPill
+                href="/dashboard"
+                icon={MessageCircleWarning}
+                label="My unreplied"
+                count={brief.myUnreplied}
+                hint="Waiting on your reply"
+              />
+              <BriefPill
+                href="/tasks"
+                icon={CheckSquare}
+                label="Tasks due today"
+                count={brief.tasksDueToday}
+                hint="Assigned to you"
+              />
+              <BriefPill
+                href="/dashboard"
+                icon={Clock}
+                label="Windows closing"
+                count={brief.windowsClosingSoon}
+                hint="Under 6h left in 24h window"
+              />
+            </div>
+          ) : null}
+
           {/* Quick-jump pills, glass style. */}
-          <div className="mt-6 flex flex-wrap items-center gap-2">
+          <div className="mt-4 flex flex-wrap items-center gap-2">
             <QuickJump href="/dashboard" icon={Inbox} label="All conversations" active />
             <QuickJump
               href="/dashboard"
@@ -533,6 +569,40 @@ function KpiCard({
 // ---------------------------------------------------------------------------
 // Quick-jump pill in the hero — glass styling on the gradient header.
 // ---------------------------------------------------------------------------
+function BriefPill({
+  href,
+  icon: Icon,
+  label,
+  count,
+  hint,
+}: {
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  count: number;
+  hint: string;
+}) {
+  return (
+    <Link
+      href={href}
+      className="flex items-center gap-3 rounded-xl bg-white/10 px-3.5 py-3 ring-1 ring-inset ring-white/20 backdrop-blur transition hover:bg-white/15"
+    >
+      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white">
+        <Icon className="h-4 w-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[11px] font-medium uppercase tracking-wide text-white/70">
+          {label}
+        </span>
+        <span className="block text-xl font-semibold tabular-nums text-white">
+          {count}
+        </span>
+        <span className="block truncate text-[10px] text-white/60">{hint}</span>
+      </span>
+    </Link>
+  );
+}
+
 function QuickJump({
   href,
   icon: Icon,

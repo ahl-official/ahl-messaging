@@ -10,6 +10,7 @@ import {
   FileText,
   Flag,
   History,
+  ListTodo,
   Loader2,
   MapPin,
   Pencil,
@@ -33,7 +34,12 @@ import {
 import type { TemplateButton as TemplateButtonType } from "@/lib/types";
 import { MediaLightbox } from "@/components/MediaLightbox";
 import { AudioBubble } from "@/components/AudioBubble";
+import { CreateTaskModal } from "@/components/CreateTaskModal";
+import { usePermissions } from "@/components/PermissionsContext";
 import { useMemberName, useMembers } from "@/components/MembersContext";
+import { isAtLeast } from "@/lib/team-types";
+import { DEMO_MODE } from "@/lib/demo";
+import { emitTasksChanged } from "@/lib/use-my-tasks";
 
 /** Prefer stored body; if drip logged only the template name, expand catalog copy. */
 function templateBubbleText(
@@ -991,8 +997,19 @@ function FailedRetryButton({ messageId }: { messageId: string }) {
   );
 }
 
+function taskDescriptionFromMessage(message: Message): string {
+  const raw = (message.content ?? "").trim();
+  const preview = interaktTemplatePreview(raw) || raw;
+  const dir = message.direction === "inbound" ? "Customer" : "Agent";
+  const body = preview || `[${message.type || "message"}]`;
+  return `Follow up on this WhatsApp message (${dir}):\n\n${body}`.slice(
+    0,
+    4000,
+  );
+}
+
 // ---------------------------------------------------------------------------
-// Floating hover-actions — Reply, Retry (failed), Edit (unofficial).
+// Floating hover-actions — Reply, Flag, Create task, Retry, Edit.
 // ---------------------------------------------------------------------------
 function BubbleActions({
   message,
@@ -1003,14 +1020,22 @@ function BubbleActions({
   isOut: boolean;
   onReply: (msg: Message) => void;
 }) {
+  const perms = usePermissions();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [flagged, setFlagged] = useState(!!message.is_flagged);
+  const [taskOpen, setTaskOpen] = useState(false);
 
   useEffect(() => {
     setFlagged(!!message.is_flagged);
   }, [message.id, message.is_flagged]);
+
+  const canCreateTask =
+    !DEMO_MODE &&
+    isAtLeast(perms.role, "teammate") &&
+    !message.deleted_at &&
+    !message.id.startsWith("tmp-");
 
   const isUnofficial = isUnofficialBpid(message.business_phone_number_id);
   const ageMin = (Date.now() - new Date(message.timestamp).getTime()) / 60_000;
@@ -1120,6 +1145,20 @@ function BubbleActions({
             <Flag className={cn("h-3 w-3", flagged && "fill-amber-500")} />
           </button>
         ) : null}
+        {canCreateTask ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setTaskOpen(true);
+            }}
+            title="Create task from this message"
+            aria-label="Create task"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-secondary hover:text-foreground"
+          >
+            <ListTodo className="h-3 w-3" />
+          </button>
+        ) : null}
         {canRetry ? (
           <button
             type="button"
@@ -1163,6 +1202,22 @@ function BubbleActions({
         <EditMessageDialog
           message={message}
           onClose={() => setEditing(false)}
+        />
+      ) : null}
+
+      {taskOpen ? (
+        <CreateTaskModal
+          defaultContactId={message.contact_id}
+          defaultBusinessPhoneNumberId={
+            message.business_phone_number_id ?? null
+          }
+          defaultDescription={taskDescriptionFromMessage(message)}
+          contactLabel="this chat"
+          onClose={() => setTaskOpen(false)}
+          onCreated={() => {
+            setTaskOpen(false);
+            emitTasksChanged();
+          }}
         />
       ) : null}
     </>

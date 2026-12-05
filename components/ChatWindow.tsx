@@ -1548,10 +1548,9 @@ export function ChatWindow({
           </button>
         ) : null}
 
-        {/* Assign-task button — admin+ only. Opens the create-task modal
-            pre-filled with this contact + number so the assignee sees
-            a deep link back to the chat in their task queue. */}
-        {!DEMO_MODE && isAtLeast(perms.role, "admin") ? (
+        {/* Assign-task — any teammate. Opens create-task modal pre-filled
+            with this contact + number so the assignee deep-links back. */}
+        {!DEMO_MODE && isAtLeast(perms.role, "teammate") ? (
           <button
             type="button"
             onClick={() => setAssigningTask(true)}
