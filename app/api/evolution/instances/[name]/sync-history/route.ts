@@ -275,11 +275,12 @@ async function ingestPage(
       pushName: m.pushName ?? null,
     });
 
-    // Newest pushName wins (it's the most recent display name we saw).
-    if (!contactsByWaId.has(waId)) {
-      contactsByWaId.set(waId, { pushName: m.pushName ?? null });
-    } else if (m.pushName) {
+    // Only inbound pushName is the customer. Outbound pushName is our
+    // own session/pipe label and must never become the contact name.
+    if (direction === "inbound" && m.pushName) {
       contactsByWaId.set(waId, { pushName: m.pushName });
+    } else if (!contactsByWaId.has(waId)) {
+      contactsByWaId.set(waId, { pushName: null });
     }
 
     // Track latest per contact for the final last_message_* flush.
@@ -298,11 +299,12 @@ async function ingestPage(
 
   // 2. Bulk upsert contacts (one query). onConflict on the existing
   //    (wa_id, business_phone_number_id) unique index from migration 0001.
+  // Never write `name` here — that field is operator/CRM owned.
+  // Only set profile_name when we have a real inbound customer pushName.
   const contactRows = Array.from(contactsByWaId.entries()).map(([wa, c]) => ({
     wa_id: wa,
     business_phone_number_id: bpid,
-    name: c.pushName,
-    profile_name: c.pushName,
+    ...(c.pushName ? { profile_name: c.pushName } : {}),
     status: "open" as const,
   }));
   const { data: upsertedContacts, error: cErr } = await admin

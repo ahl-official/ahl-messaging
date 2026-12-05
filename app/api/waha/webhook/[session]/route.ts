@@ -37,7 +37,9 @@ export async function POST(
   // Look up the business number by WAHA session name
   const { data: bizNumber } = await supabase
     .from("business_numbers")
-    .select("phone_number_id, display_phone_number, evolution_instance_name")
+    .select(
+      "phone_number_id, display_phone_number, evolution_instance_name, verified_name, nickname",
+    )
     .eq("evolution_instance_name", session)
     .in("provider", ["evolution", "waha"])
     .single();
@@ -48,6 +50,19 @@ export async function POST(
   }
 
   const bpid = bizNumber.phone_number_id;
+  // Labels that belong to OUR WhatsApp session/pipe — never store these
+  // as the customer contact name (outbound echoes send them as pushName).
+  const pipeNameSet = new Set(
+    [
+      session,
+      bizNumber.evolution_instance_name,
+      bizNumber.verified_name,
+      bizNumber.nickname,
+    ]
+      .map((v) => (typeof v === "string" ? v.trim() : ""))
+      .filter(Boolean)
+      .map((v) => v.toLowerCase()),
+  );
 
   // Handle each WAHA event type
   switch (event) {
@@ -155,8 +170,19 @@ export async function POST(
         contactWaId = extractPhone(fromPhone || from);
       }
 
-      // Also get push name
-      const pushName = (payload.pushName || info?.PushName) as string | undefined;
+      // pushName rules (same as Evolution ingest):
+      //  - INBOUND  → customer's WhatsApp display name → profile_name
+      //  - OUTBOUND → OUR pipe/session name ("American Hairline # Rahul")
+      //               → never write onto the contact
+      const rawPushName = (
+        (payload.pushName || info?.PushName) as string | undefined
+      )?.trim();
+      const customerPushName =
+        !fromMe &&
+        rawPushName &&
+        !pipeNameSet.has(rawPushName.toLowerCase())
+          ? rawPushName
+          : undefined;
 
       const now = new Date().toISOString();
       const msgTimestamp = timestamp
@@ -172,7 +198,7 @@ export async function POST(
           last_message_at: msgTimestamp,
           last_message_preview: body_text?.slice(0, 200) || "",
           last_message_direction: fromMe ? "outbound" : "inbound",
-          ...(pushName ? { profile_name: pushName } : {}),
+          ...(customerPushName ? { profile_name: customerPushName } : {}),
         },
         {
           onConflict: "wa_id,business_phone_number_id",
@@ -181,12 +207,35 @@ export async function POST(
       );
       const { data: contact } = await supabase
         .from("contacts")
-        .select("id, unread_count")
+        .select("id, unread_count, name, profile_name")
         .eq("wa_id", contactWaId)
         .eq("business_phone_number_id", bpid)
         .single();
 
       if (!contact) break;
+
+      // Repair rows already poisoned by outbound pipe names sitting in
+      // name / profile_name. `name` is operator-owned otherwise — only
+      // clear it when it clearly matches our pipe label.
+      if (customerPushName) {
+        const pollutedName = isPipeLabel(
+          contact.name as string | null,
+          pipeNameSet,
+        );
+        const pollutedProfile = isPipeLabel(
+          contact.profile_name as string | null,
+          pipeNameSet,
+        );
+        if (pollutedName || pollutedProfile) {
+          await supabase
+            .from("contacts")
+            .update({
+              ...(pollutedName ? { name: null } : {}),
+              profile_name: customerPushName,
+            })
+            .eq("id", contact.id);
+        }
+      }
 
       // Update unread count for inbound messages
       if (!fromMe) {
@@ -210,7 +259,7 @@ export async function POST(
           await ahlEnsureLeadForContact(supabase, {
             contactId: contact.id,
             mobileNo: contactWaId,
-            clientName: pushName || undefined,
+            clientName: customerPushName || undefined,
           });
         } catch (e) {
           console.error(
@@ -301,7 +350,9 @@ export async function POST(
           status: initialStatus,
           timestamp: msgTimestamp,
           wa_id: contactWaId,
-          sender_name: pushName || null,
+          // Inbound: customer pushName. Outbound: our pipe name is fine
+          // as the sender label on the message row.
+          sender_name: (!fromMe ? customerPushName : rawPushName) || null,
           raw_payload: payload,
         },
         { onConflict: "wa_message_id", ignoreDuplicates: true },
@@ -460,6 +511,15 @@ async function maybeMirrorContactStatus(
     .from("contacts")
     .update({ last_message_status: status })
     .eq("id", contactId);
+}
+
+function isPipeLabel(
+  value: string | null | undefined,
+  pipeNameSet: Set<string>,
+): boolean {
+  const v = value?.trim();
+  if (!v) return false;
+  return pipeNameSet.has(v.toLowerCase());
 }
 
 async function findMessageByWaId(
