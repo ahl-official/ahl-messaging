@@ -89,17 +89,25 @@ export async function GET(
   );
   const memberMap = new Map<
     string,
-    { id: string; full_name: string | null; email: string }
+    {
+      id: string;
+      full_name: string | null;
+      first_name: string | null;
+      last_name: string | null;
+      email: string;
+    }
   >();
   if (memberIds.length > 0) {
     const { data: mems } = await admin
       .from("team_members")
-      .select("id, full_name, email")
+      .select("id, full_name, first_name, last_name, email")
       .in("id", memberIds);
     for (const m of mems ?? []) {
       memberMap.set(m.id as string, {
         id: m.id as string,
         full_name: (m.full_name as string | null) ?? null,
+        first_name: (m.first_name as string | null) ?? null,
+        last_name: (m.last_name as string | null) ?? null,
         email: m.email as string,
       });
     }

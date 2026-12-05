@@ -3,6 +3,7 @@ import { HomeView } from "@/components/HomeView";
 import { DEMO_MODE } from "@/lib/demo";
 import { getCurrentMember } from "@/lib/team";
 import { canViewPanel, getEffectivePermissionsFor } from "@/lib/permissions";
+import { memberDisplayName } from "@/lib/team-types";
 import {
   getHomeBrief,
   getHomeStats,
@@ -101,15 +102,18 @@ export default async function HomePage() {
         windowsClosingSoon: stats.windowsExpiringSoon,
       };
 
-  const fullName = member.full_name?.trim() || member.email;
+  const displayName =
+    memberDisplayName(member) || member.email;
   const firstName =
-    member.full_name?.trim().split(/\s+/)[0] || member.email.split("@")[0];
+    member.first_name?.trim() ||
+    displayName.split(/\s+/)[0] ||
+    member.email;
 
   return (
     <HomeView
       stats={stats}
       brief={brief}
-      memberName={fullName}
+      memberName={displayName}
       memberFirstName={firstName}
       role={member.role}
     />

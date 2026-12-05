@@ -39,7 +39,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { isAtLeast, type Role } from "@/lib/team-types";
+import { isAtLeast, memberDisplayName, type Role } from "@/lib/team-types";
 import { CreateTaskModal } from "@/components/CreateTaskModal";
 import { emitTasksChanged } from "@/lib/use-my-tasks";
 import { EmptyState as PremiumEmptyState } from "@/components/ui/EmptyState";
@@ -127,6 +127,8 @@ const PRIORITY_TONE: Record<
 interface MemberLite {
   id: string;
   full_name: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
   email: string;
 }
 interface ContactLite {
@@ -167,6 +169,8 @@ interface Stats {
     per_agent: Array<{
       member_id: string;
       full_name: string | null;
+      first_name?: string | null;
+      last_name?: string | null;
       email: string;
       open: number;
       done: number;
@@ -1189,7 +1193,7 @@ function ReportsTab({ stats }: { stats: Stats | null }) {
               {w.per_agent.map((a) => (
                 <tr key={a.member_id} className="hover:bg-secondary/30">
                   <td className="px-4 py-2 font-medium">
-                    {a.full_name?.trim() || a.email}
+                    {memberLabel(a)}
                   </td>
                   <td className="px-4 py-2 text-right tabular-nums">
                     {a.open}
@@ -1283,10 +1287,26 @@ function StatusChip({ status }: { status: Status }) {
   );
 }
 
-function memberLabel(m: MemberLite | { full_name: string | null; email: string }) {
-  const n = m.full_name?.trim();
-  if (n) return n;
-  return m.email.split("@")[0] ?? m.email;
+function memberLabel(
+  m:
+    | MemberLite
+    | {
+        full_name: string | null;
+        first_name?: string | null;
+        last_name?: string | null;
+        email: string;
+      }
+    | null,
+) {
+  if (!m) return "Unassigned";
+  const named = memberDisplayName({
+    first_name: m.first_name ?? null,
+    last_name: m.last_name ?? null,
+    full_name: m.full_name,
+    email: m.email,
+  });
+  if (named) return named;
+  return m.email;
 }
 
 function numberLabel(n: BusinessNumber) {

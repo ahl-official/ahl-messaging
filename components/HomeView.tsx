@@ -111,8 +111,10 @@ export function HomeView({
     setTimeout(() => setRefreshing(false), 600);
   }
 
+  // One page scroll (hero + body) so KPI / by-number / tags aren't
+  // trapped in a short pane under a tall fixed hero.
   return (
-    <div className="flex h-full flex-col bg-secondary/30">
+    <div className="h-full min-h-0 overflow-auto bg-secondary/30">
       {/* ----- Hero ----- */}
       <section className="relative overflow-hidden ahl-hero-gradient text-white">
         {/* Soft decorative orbs — pure CSS, GPU-cheap. */}
@@ -135,14 +137,14 @@ export function HomeView({
           }}
         />
 
-        <div className="relative px-6 py-8 lg:px-10 lg:py-10">
-          <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="relative px-6 py-5 lg:px-10 lg:py-6">
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="min-w-0">
               <div className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.18em] text-white/80">
                 <Sparkles className="h-3 w-3" />
                 {dateLine}
               </div>
-              <h1 className="mt-2 flex flex-wrap items-center gap-3 text-2xl font-semibold tracking-tight sm:text-[28px]">
+              <h1 className="mt-1.5 flex flex-wrap items-center gap-3 text-xl font-semibold tracking-tight sm:text-2xl">
                 <span>
                   {greeting},{" "}
                   <span className="bg-gradient-to-r from-white to-primary/15 bg-clip-text text-transparent">
@@ -153,9 +155,6 @@ export function HomeView({
                   {ROLE_LABEL[role]}
                 </span>
               </h1>
-              <p className="mt-2 max-w-2xl text-sm text-white/80">
-                Here&apos;s what you need to handle today.
-              </p>
             </div>
             <button
               type="button"
@@ -167,9 +166,9 @@ export function HomeView({
             </button>
           </div>
 
-          {/* Daily brief lite — personal unreplied / tasks / windows. */}
+          {/* Daily brief lite — compact so the page body keeps scroll room. */}
           {brief ? (
-            <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="mt-3 grid grid-cols-3 gap-2">
               <BriefPill
                 href="/dashboard"
                 icon={MessageCircleWarning}
@@ -195,7 +194,7 @@ export function HomeView({
           ) : null}
 
           {/* Quick-jump pills, glass style. */}
-          <div className="mt-4 flex flex-wrap items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <QuickJump href="/dashboard" icon={Inbox} label="All conversations" active />
             <QuickJump
               href="/dashboard"
@@ -232,7 +231,7 @@ export function HomeView({
       </section>
 
       {/* ----- Body ----- */}
-      <div className="min-h-0 flex-1 overflow-auto px-6 py-7 lg:px-10">
+      <div className="px-6 py-6 lg:px-10 lg:pb-10">
         <motion.div
           className="mx-auto max-w-7xl space-y-7"
           variants={pageStagger}
@@ -585,19 +584,21 @@ function BriefPill({
   return (
     <Link
       href={href}
-      className="flex items-center gap-3 rounded-xl bg-white/10 px-3.5 py-3 ring-1 ring-inset ring-white/20 backdrop-blur transition hover:bg-white/15"
+      className="flex min-w-0 items-center gap-2 rounded-lg bg-white/10 px-2.5 py-2 ring-1 ring-inset ring-white/20 backdrop-blur transition hover:bg-white/15 sm:gap-2.5 sm:px-3"
     >
-      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/15 text-white">
-        <Icon className="h-4 w-4" />
+      <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-white/15 text-white sm:h-8 sm:w-8">
+        <Icon className="h-3.5 w-3.5" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[11px] font-medium uppercase tracking-wide text-white/70">
+        <span className="block truncate text-[10px] font-medium uppercase tracking-wide text-white/70">
           {label}
         </span>
-        <span className="block text-xl font-semibold tabular-nums text-white">
+        <span className="block text-base font-semibold tabular-nums leading-tight text-white sm:text-lg">
           {count}
         </span>
-        <span className="block truncate text-[10px] text-white/60">{hint}</span>
+        <span className="hidden truncate text-[10px] text-white/60 sm:block">
+          {hint}
+        </span>
       </span>
     </Link>
   );

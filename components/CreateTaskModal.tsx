@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { memberDisplayName } from "@/lib/team-types";
 
 type Priority = "low" | "normal" | "high" | "urgent";
 
@@ -63,6 +64,8 @@ const PRIORITIES: Priority[] = ["low", "normal", "high", "urgent"];
 interface MemberLite {
   id: string;
   full_name: string | null;
+  first_name: string | null;
+  last_name: string | null;
   email: string;
 }
 interface BusinessNumber {
@@ -120,7 +123,13 @@ export function CreateTaskModal({
         setMembers(
           (mJson.members ?? [])
             .filter((m) => m.is_active !== false)
-            .map((m) => ({ id: m.id, full_name: m.full_name, email: m.email })),
+            .map((m) => ({
+              id: m.id,
+              full_name: m.full_name,
+              first_name: m.first_name ?? null,
+              last_name: m.last_name ?? null,
+              email: m.email,
+            })),
         );
         if (nJson?.numbers && defaultBusinessPhoneNumberId) {
           const match = nJson.numbers.find(
@@ -298,9 +307,9 @@ export function CreateTaskModal({
                 {assignedTo ? (
                   <Avatar
                     name={
-                      members.find((m) => m.id === assignedTo)?.full_name ??
-                      members.find((m) => m.id === assignedTo)?.email ??
-                      ""
+                      memberLabel(
+                        members.find((m) => m.id === assignedTo) ?? null,
+                      ) || ""
                     }
                   />
                 ) : (
@@ -391,10 +400,15 @@ export function CreateTaskModal({
 
 // ---------- helpers ---------- //
 
-function memberLabel(m: MemberLite) {
-  const n = m.full_name?.trim();
-  if (n) return n;
-  return m.email.split("@")[0] ?? m.email;
+function memberLabel(m: MemberLite | null): string {
+  if (!m) return "";
+  // Prefer first+last / full_name — never show a bare email local-part
+  // when a real name exists on the team member row.
+  const named = memberDisplayName(m);
+  if (named) return named;
+  // Last resort: full email (clearer than "alchamane0"); operators
+  // should set First/Last name under Settings → Team.
+  return m.email;
 }
 
 function numberLabel(n: BusinessNumber) {
