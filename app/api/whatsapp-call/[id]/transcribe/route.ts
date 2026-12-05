@@ -165,5 +165,42 @@ export async function POST(
     })
     .eq("wa_call_id", waCallId);
 
+  // Phase 2: kick AI call summary once Whisper finishes (fire-and-forget).
+  if (transcript) {
+    void (async () => {
+      try {
+        const { chatCompletion } = await import("@/lib/openai");
+        const result = await chatCompletion({
+          model: "gpt-4o-mini",
+          temperature: 0.3,
+          maxTokens: 500,
+          timeoutMs: 45_000,
+          messages: [
+            {
+              role: "system",
+              content:
+                "Summarize this WhatsApp clinic call transcript. Use sections: Context, Pending, Unresolved, Next step. Short bullets only. No preamble.",
+            },
+            { role: "user", content: transcript.slice(0, 12_000) },
+          ],
+        });
+        const summary = result.text.trim();
+        if (!summary) return;
+        await admin
+          .from("whatsapp_calls")
+          .update({
+            ai_summary: summary,
+            ai_summary_at: new Date().toISOString(),
+          })
+          .eq("wa_call_id", waCallId);
+      } catch (e) {
+        console.warn(
+          "[call-transcribe] AI summary failed:",
+          e instanceof Error ? e.message : e,
+        );
+      }
+    })();
+  }
+
   return NextResponse.json({ ok: true, transcript, cached: false });
 }

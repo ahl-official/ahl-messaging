@@ -60,6 +60,8 @@ interface CallRow {
   recording_mime: string | null;
   transcript: string | null;
   transcript_status: "none" | "pending" | "done" | "failed" | null;
+  ai_summary: string | null;
+  ai_summary_at: string | null;
   handled_by_email: string | null;
   contacts?: CallContact | null;
 }
@@ -532,7 +534,40 @@ function CallDetail({
 
   const [transcribing, setTranscribing] = useState(false);
   const [transcribeErr, setTranscribeErr] = useState<string | null>(null);
+  const [summarizing, setSummarizing] = useState(false);
+  const [summaryErr, setSummaryErr] = useState<string | null>(null);
   const [copyOk, setCopyOk] = useState(false);
+  const autoKickRef = useRef<string | null>(null);
+
+  async function summarize(force = false) {
+    if (summarizing) return;
+    if (call.ai_summary && !force) return;
+    setSummarizing(true);
+    setSummaryErr(null);
+    try {
+      const res = await fetch(
+        `/api/whatsapp-call/${encodeURIComponent(call.wa_call_id)}/summary`,
+        { method: "POST" },
+      );
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        summary?: string;
+        ai_summary_at?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error ?? `HTTP ${res.status}`);
+      }
+      onChanged({
+        ai_summary: json.summary ?? null,
+        ai_summary_at: json.ai_summary_at ?? new Date().toISOString(),
+      });
+    } catch (e) {
+      setSummaryErr(e instanceof Error ? e.message : "Summary failed");
+    } finally {
+      setSummarizing(false);
+    }
+  }
 
   async function transcribe() {
     if (transcribing) return;
@@ -555,6 +590,10 @@ function CallDetail({
         transcript: json.transcript ?? null,
         transcript_status: "done",
       });
+      // Summary may still be generating server-side; pull after a beat.
+      window.setTimeout(() => {
+        void summarize(true);
+      }, 2500);
     } catch (e) {
       setTranscribeErr(e instanceof Error ? e.message : "Transcription failed");
       onChanged({ transcript_status: "failed" });
@@ -562,6 +601,16 @@ function CallDetail({
       setTranscribing(false);
     }
   }
+
+  // Phase 2: when opening a call that already has a transcript, ensure
+  // AI summary is loaded (and visible) without an extra click.
+  useEffect(() => {
+    if (!call.transcript || call.ai_summary) return;
+    if (autoKickRef.current === call.wa_call_id) return;
+    autoKickRef.current = call.wa_call_id;
+    void summarize();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [call.wa_call_id, call.transcript, call.ai_summary]);
 
   async function copyTranscript() {
     if (!call.transcript) return;
@@ -754,7 +803,7 @@ function CallDetail({
             </div>
           </div>
           {call.transcript ? (
-            <div className="rounded-xl border bg-card p-3 text-sm leading-relaxed text-foreground/90 shadow-sm">
+            <div className="rounded-xl border bg-card p-3 text-sm leading-relaxed text-foreground/90 shadow-sm whitespace-pre-wrap">
               {call.transcript}
             </div>
           ) : transcribeErr ? (
@@ -766,6 +815,71 @@ function CallDetail({
               {call.recording_url
                 ? "Click Transcribe to run Whisper on this recording."
                 : "A transcript needs a recording first."}
+            </div>
+          )}
+        </section>
+
+        <section>
+          <div className="mb-2 flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <Sparkles className="h-3 w-3 text-violet-600" />
+              AI summary
+            </span>
+            {call.transcript ? (
+              <button
+                type="button"
+                onClick={() => void summarize(true)}
+                disabled={summarizing}
+                className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium hover:bg-secondary disabled:opacity-50"
+              >
+                {summarizing ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3 w-3" />
+                )}
+                {summarizing ? "Summarising…" : call.ai_summary ? "Redo" : "Summarise"}
+              </button>
+            ) : null}
+          </div>
+          {call.ai_summary ? (
+            <div className="rounded-xl border border-violet-100 bg-gradient-to-b from-violet-50/70 to-card p-3 text-sm leading-relaxed shadow-sm">
+              {call.ai_summary.split("\n").map((line, i) => {
+                const t = line.trim();
+                if (!t) return null;
+                const isSection =
+                  /^(Context|Pending|Unresolved|Next step)\s*:?\s*$/i.test(t);
+                if (isSection) {
+                  return (
+                    <div
+                      key={i}
+                      className="pt-2 text-[10px] font-semibold uppercase tracking-wide text-violet-700 first:pt-0"
+                    >
+                      {t.replace(/:?\s*$/, "")}
+                    </div>
+                  );
+                }
+                return (
+                  <div key={i} className="flex gap-2 text-[12px]">
+                    <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-violet-500" />
+                    <span>{t.replace(/^[-*•]\s*/, "")}</span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : summarizing ? (
+            <div className="flex items-center gap-2 rounded-xl border border-dashed bg-violet-50/50 p-4 text-xs text-violet-700">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Writing AI summary…
+            </div>
+          ) : summaryErr ? (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+              {summaryErr}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed bg-secondary/40 p-4 text-center text-xs text-muted-foreground">
+              {call.transcript
+                ? "Summary will appear here once generated."
+                : "Transcribe the call first — then AI summary shows under the transcript."}
             </div>
           )}
         </section>

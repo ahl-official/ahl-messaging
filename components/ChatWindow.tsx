@@ -246,7 +246,9 @@ export function ChatWindow({
           .limit(200),
         supabase
           .from("whatsapp_calls")
-          .select("id, direction, status, start_at, duration_seconds")
+          .select(
+            "id, wa_call_id, direction, status, start_at, duration_seconds, recording_url, transcript, ai_summary",
+          )
           .eq("contact_id", contact.id)
           .order("start_at", { ascending: true })
           .limit(200),

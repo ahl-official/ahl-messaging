@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
   let query = admin
     .from("whatsapp_calls")
     .select(
-      "id, wa_call_id, contact_id, business_phone_number_id, direction, status, start_at, accepted_at, end_at, duration_seconds, ring_seconds, recording_url, recording_mime, transcript, transcript_status, handled_by_email, contacts:contact_id ( id, name, profile_name, wa_id, avatar_url )",
+      "id, wa_call_id, contact_id, business_phone_number_id, direction, status, start_at, accepted_at, end_at, duration_seconds, ring_seconds, recording_url, recording_mime, transcript, transcript_status, ai_summary, ai_summary_at, handled_by_email, contacts:contact_id ( id, name, profile_name, wa_id, avatar_url )",
     )
     .order("start_at", { ascending: false })
     .limit(limit + 1);
