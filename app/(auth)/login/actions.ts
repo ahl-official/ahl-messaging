@@ -110,6 +110,24 @@ async function stampSessionStart(): Promise<void> {
   store.set(SESSION_STARTED_COOKIE, String(Date.now()), sessionStartedCookieOptions);
 }
 
+/** Keep post-login navigation on localhost during `next dev`.
+ *  Relative redirect() can still land on live when env / private origin
+ *  points at oneinbox.hairscalptradingco.com. */
+function devSafeRedirectPath(next: string): string {
+  const path = next.startsWith("/") ? next : "/dashboard";
+  if (process.env.NODE_ENV !== "development") return path;
+  const envUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "")
+    .trim()
+    .replace(/\/$/, "");
+  if (
+    envUrl.startsWith("http://localhost") ||
+    envUrl.startsWith("http://127.0.0.1")
+  ) {
+    return `${envUrl}${path}`;
+  }
+  return `http://localhost:3000${path}`;
+}
+
 function originFromHeaders(h: Headers): string {
   // Local dev fast-path: when running on localhost, the Origin header
   // ALWAYS comes through as http://localhost:3000 (or whatever port).
@@ -219,7 +237,7 @@ export async function signInAction(formData: FormData): Promise<{ error: string 
 
   await stampSessionStart();
   if (data?.user) await recordAppSession(data.user.id);
-  redirect(next.startsWith("/") ? next : "/dashboard");
+  redirect(devSafeRedirectPath(next));
 }
 
 export async function signUpAction(
@@ -253,7 +271,7 @@ export async function signUpAction(
   // If Supabase project requires email confirmation, no session is returned.
   if (data.session) {
     await stampSessionStart();
-    redirect("/dashboard");
+    redirect(devSafeRedirectPath("/dashboard"));
   }
   return { ok: true, needsEmailConfirmation: !data.session };
 }
@@ -353,7 +371,7 @@ export async function resetPasswordAction(
   if (error) return { error: error.message };
 
   await stampSessionStart();
-  redirect("/dashboard");
+  redirect(devSafeRedirectPath("/dashboard"));
 }
 
 // ---------------------------------------------------------------------
