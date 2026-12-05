@@ -1665,7 +1665,7 @@ export function ChatWindow({
                 className={cn("h-3.5 w-3.5", flagged && "fill-amber-500")}
               />
             )}
-            <span className="hidden min-[1700px]:inline">
+            <span className="hidden sm:inline">
               {flagged ? "Flagged" : "Flag"}
             </span>
           </button>
