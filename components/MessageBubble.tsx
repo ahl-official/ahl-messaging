@@ -1083,9 +1083,11 @@ function BubbleActions({
 
   return (
     <>
+      {/* Always visible (not hover-only) — hover was unreliable on
+          touch / dense timelines and made Flag impossible to discover. */}
       <div
         className={cn(
-          "pointer-events-none absolute -top-3 z-10 inline-flex items-center gap-0.5 rounded-full border bg-card px-1 py-0.5 opacity-0 shadow-md ring-1 ring-black/5 transition group-hover:pointer-events-auto group-hover:opacity-100",
+          "absolute -top-3 z-20 inline-flex items-center gap-0.5 rounded-full border bg-card px-1 py-0.5 shadow-md ring-1 ring-black/5",
           isOut ? "right-2" : "left-2",
         )}
       >
@@ -1101,7 +1103,10 @@ function BubbleActions({
         {canFlag ? (
           <button
             type="button"
-            onClick={() => void toggleFlag()}
+            onClick={(e) => {
+              e.stopPropagation();
+              void toggleFlag();
+            }}
             disabled={busy}
             title={flagged ? "Unflag message" : "Flag message for follow-up"}
             aria-label={flagged ? "Unflag" : "Flag"}
