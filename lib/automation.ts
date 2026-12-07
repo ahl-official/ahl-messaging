@@ -378,19 +378,16 @@ async function classifyPatientTopic(
   }
   // Voice STT often hallucinates the WhatsApp profile name on short clips.
   // A lone name must never burn an off-topic strike.
+  // Import the pure helper only — never pull ffmpeg/STT into this graph.
   if (contact) {
-    try {
-      const { isLikelyNameHallucination } = await import(
-        "@/lib/transcribe-inbound-audio"
-      );
-      const names = [contact.name, contact.profile_name]
-        .map((s) => String(s ?? "").trim())
-        .filter(Boolean);
-      const spoken = trimmed.replace(/\s*\[unclear[^\]]*\]\s*$/i, "").trim();
-      if (isLikelyNameHallucination(spoken, names)) return "SMALLTALK";
-    } catch {
-      /* classifier still runs */
-    }
+    const { isLikelyNameHallucination } = await import(
+      "@/lib/voice-name-hallucination"
+    );
+    const names = [contact.name, contact.profile_name]
+      .map((s) => String(s ?? "").trim())
+      .filter(Boolean);
+    const spoken = trimmed.replace(/\s*\[unclear[^\]]*\]\s*$/i, "").trim();
+    if (isLikelyNameHallucination(spoken, names)) return "SMALLTALK";
   }
   // Recent turns as context — short / vague messages ("iska solution batao",
   // "kaise sahi hoga", "dava batao") only make sense against the running hair
