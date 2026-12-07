@@ -42,18 +42,33 @@ export async function transcribeInboundAudioMessage(
   const admin = createServiceRoleClient();
   const { data: msg } = await admin
     .from("messages")
-    .select("id, type, media_url, media_mime_type, content, transcript")
+    .select(
+      "id, type, media_url, media_mime_type, content, transcript, contact_id",
+    )
     .eq("id", messageId)
     .maybeSingle();
   if (!msg) return { ok: false, error: "Message not found", status: 404 };
 
   if (msg.transcript) {
     if (opts?.kickIfCached) {
+      const cached = String(msg.transcript);
+      let names: string[] = [];
+      if (msg.contact_id) {
+        const { data: c } = await admin
+          .from("contacts")
+          .select("name, profile_name")
+          .eq("id", msg.contact_id)
+          .maybeSingle();
+        names = [c?.name, c?.profile_name]
+          .map((s) => String(s ?? "").trim())
+          .filter(Boolean);
+      }
       await kickWithTranscript(
         admin,
         messageId,
-        String(msg.transcript),
+        cached,
         msg.media_url as string | null,
+        { unclearVoice: isLikelyNameHallucination(cached, names) },
       );
     }
     return { ok: true, transcript: String(msg.transcript), cached: true };
@@ -133,10 +148,21 @@ export async function transcribeInboundAudioMessage(
   );
   form.append("model", GROQ_WHISPER_MODEL);
   form.append("response_format", "json");
+  // Domain vocabulary bias — short WA notes otherwise hallucinate names /
+  // silence as random tokens. Keep Hinglish + clinic terms in the prompt.
   form.append(
     "prompt",
-    "WhatsApp voice note for a salon CRM. Transcribe clearly. May be English or Hinglish. Common words: Mumbai, Bangalore, Delhi, Hyderabad, Pune, book, call, appointment, extensions.",
+    [
+      "WhatsApp voice note for American Hairline / Alchemane hair clinic CRM.",
+      "Transcribe exactly what was said. English or Hinglish.",
+      "Common phrases: hair patch, hair system, hair transplant, wig, topper,",
+      "extensions, price, pricing, cost, kitna, kitne, consultation, booking,",
+      "appointment, call, Mumbai, Bangalore, Delhi, Hyderabad, Pune, Navi Mumbai,",
+      "refund, photos, before after, density, base, lace.",
+      "Do not invent a person name if the audio is about hair or price.",
+    ].join(" "),
   );
+  form.append("temperature", "0");
 
   let transcript = "";
   try {
@@ -172,10 +198,34 @@ export async function transcribeInboundAudioMessage(
     };
   }
 
+  // Short / noisy notes often Whisper-hallucinate the contact's display
+  // name (e.g. "Herbuespice" instead of "hair patch price"). Detect that
+  // before we kick the bot with garbage text.
+  let contactNames: string[] = [];
+  if (msg.contact_id) {
+    const { data: c } = await admin
+      .from("contacts")
+      .select("name, profile_name")
+      .eq("id", msg.contact_id)
+      .maybeSingle();
+    contactNames = [c?.name, c?.profile_name]
+      .map((s) => String(s ?? "").trim())
+      .filter(Boolean);
+  }
+  const hallucinatedName = isLikelyNameHallucination(transcript, contactNames);
+  if (hallucinatedName) {
+    console.warn(
+      `[transcribe] likely name hallucination for msg=${messageId}: "${transcript}" ≈ contact name`,
+    );
+  }
+
   const prevContent = String(msg.content ?? "").trim();
+  const displayTranscript = hallucinatedName
+    ? `${transcript} [unclear — may be misheard]`
+    : transcript;
   const merged = prevContent
-    ? `${prevContent}\n\n[voice note] ${transcript}`
-    : `[voice note] ${transcript}`;
+    ? `${prevContent}\n\n[voice note] ${displayTranscript}`
+    : `[voice note] ${displayTranscript}`;
 
   await admin
     .from("messages")
@@ -183,10 +233,44 @@ export async function transcribeInboundAudioMessage(
     .eq("id", messageId);
 
   if (transcript) {
-    await kickWithTranscript(admin, messageId, transcript, mediaUrl);
+    await kickWithTranscript(admin, messageId, transcript, mediaUrl, {
+      unclearVoice: hallucinatedName,
+    });
   }
 
   return { ok: true, transcript, cached: false };
+}
+
+/** Normalize for fuzzy name compare. */
+function normName(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+/**
+ * True when Whisper likely invented the contact's WhatsApp name from a
+ * short/noisy clip instead of the real spoken words.
+ */
+export function isLikelyNameHallucination(
+  transcript: string,
+  contactNames: string[],
+): boolean {
+  const raw = transcript.trim().replace(/[.…]+$/g, "").trim();
+  if (!raw) return true;
+  const t = normName(raw);
+  if (t.length < 3) return true;
+  // Single short token with no spaces → often a name hallucination.
+  const singleToken = !/\s/.test(raw) && raw.length <= 28;
+  for (const n of contactNames) {
+    const nn = normName(n);
+    if (!nn || nn.length < 3) continue;
+    if (t === nn) return true;
+    if (singleToken && (nn.includes(t) || t.includes(nn))) return true;
+    // High overlap (e.g. Herbuespice vs HerbsSpice)
+    const shorter = t.length <= nn.length ? t : nn;
+    const longer = t.length <= nn.length ? nn : t;
+    if (shorter.length >= 5 && longer.includes(shorter)) return true;
+  }
+  return false;
 }
 
 async function recoverMediaUrl(
@@ -262,6 +346,7 @@ async function kickWithTranscript(
   messageId: string,
   transcript: string,
   mediaUrl: string | null,
+  opts?: { unclearVoice?: boolean },
 ): Promise<void> {
   const { data: refreshed } = await admin
     .from("messages")
@@ -278,6 +363,34 @@ async function kickWithTranscript(
     .maybeSingle();
   const waId = String(contact?.wa_id ?? "").trim();
   const bpid = String(contact?.business_phone_number_id ?? "").trim();
+
+  // Unclear / name-hallucinated voice → ask them to type; do NOT feed the
+  // bogus name into the off-topic classifier (that produced "I can only
+  // talk about hair loss…" for a pricing question).
+  if (opts?.unclearVoice && waId && bpid) {
+    try {
+      const { sendTextMessage } = await import("@/lib/whatsapp");
+      const clarify =
+        "Sorry — I couldn't catch that voice note clearly. Please type your question (e.g. hair patch price, booking, consultation).";
+      await sendTextMessage(waId.replace(/\D/g, ""), clarify, bpid || undefined);
+      await admin.from("messages").insert({
+        contact_id: contactId,
+        wa_id: waId,
+        direction: "outbound",
+        type: "text",
+        content: clarify,
+        status: "sent",
+        timestamp: new Date().toISOString(),
+        business_phone_number_id: bpid || null,
+      });
+    } catch (e) {
+      console.warn(
+        "[transcribe] unclear-voice clarify failed:",
+        e instanceof Error ? e.message : e,
+      );
+    }
+    return;
+  }
 
   if (waId && bpid) {
     const { kickInboundAutomation } = await import("@/lib/kick-inbound-automation");

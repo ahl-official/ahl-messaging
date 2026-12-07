@@ -357,14 +357,17 @@ async function extractPreferredLanguage(history: ChatMessage[]): Promise<string 
 // Classify the client's latest message: HAIR (on-topic), SMALLTALK
 // (greeting/thanks/name-age-email — harmless), or OFFTOPIC (personal /
 // friendship / romance / casual / unrelated topics).
-async function classifyPatientTopic(history: ChatMessage[]): Promise<"HAIR" | "SMALLTALK" | "OFFTOPIC"> {
+async function classifyPatientTopic(
+  history: ChatMessage[],
+  contact?: Pick<ContactRow, "name" | "profile_name"> | null,
+): Promise<"HAIR" | "SMALLTALK" | "OFFTOPIC"> {
   const lastUser = [...history].reverse().find((m) => m.role === "user");
   const text = typeof lastUser?.content === "string" ? lastUser.content : "";
   if (!text.trim()) return "SMALLTALK";
   // Ad / social share links (FB Reels, IG, YouTube, LP wa.me dumps) are how
   // many first-time clients open the chat. Never treat those as OFFTOPIC or
   // the bot greets with a strike warning instead of the flow / intake.
-  const trimmed = text.trim();
+  const trimmed = text.replace(/^\[voice note\]\s*/i, "").trim();
   if (
     /^https?:\/\//i.test(trimmed) ||
     /\b(facebook\.com|fb\.watch|instagram\.com|youtu\.be|youtube\.com|wa\.me|bit\.ly|americanhairline\.com|alchemane\.com)\b/i.test(
@@ -372,6 +375,22 @@ async function classifyPatientTopic(history: ChatMessage[]): Promise<"HAIR" | "S
     )
   ) {
     return "HAIR";
+  }
+  // Voice STT often hallucinates the WhatsApp profile name on short clips.
+  // A lone name must never burn an off-topic strike.
+  if (contact) {
+    try {
+      const { isLikelyNameHallucination } = await import(
+        "@/lib/transcribe-inbound-audio"
+      );
+      const names = [contact.name, contact.profile_name]
+        .map((s) => String(s ?? "").trim())
+        .filter(Boolean);
+      const spoken = trimmed.replace(/\s*\[unclear[^\]]*\]\s*$/i, "").trim();
+      if (isLikelyNameHallucination(spoken, names)) return "SMALLTALK";
+    } catch {
+      /* classifier still runs */
+    }
   }
   // Recent turns as context — short / vague messages ("iska solution batao",
   // "kaise sahi hoga", "dava batao") only make sense against the running hair
@@ -421,7 +440,7 @@ async function evaluateOffTopicGuard(
   history: ChatMessage[],
 ): Promise<OffTopicGuard> {
   const cur = contact.offtopic_strikes ?? 0;
-  const topic = await classifyPatientTopic(history);
+  const topic = await classifyPatientTopic(history, contact);
   if (topic !== "OFFTOPIC") {
     // Back on-topic resets the counter; neutral smalltalk leaves it as-is.
     return { action: "ok", strikes: topic === "HAIR" ? 0 : cur };
