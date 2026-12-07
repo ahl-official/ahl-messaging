@@ -857,12 +857,18 @@ export function MessageBubble({
             title={
               message.flagged_source === "ai"
                 ? "AI flagged for follow-up"
-                : "Flagged for follow-up"
+                : message.flagged_source === "keyword"
+                  ? "Flagged by keyword rule"
+                  : "Flagged for follow-up"
             }
             className="mr-auto inline-flex items-center gap-0.5 text-amber-700"
           >
             <Flag className="h-2.5 w-2.5 fill-amber-500" />
-            {message.flagged_source === "ai" ? "AI" : null}
+            {message.flagged_source === "ai"
+              ? "AI"
+              : message.flagged_source === "keyword"
+                ? "KW"
+                : null}
           </span>
         ) : null}
         <span>{formatTime(message.timestamp)}</span>

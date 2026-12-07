@@ -150,7 +150,7 @@ export interface Message {
   /** Periskope-style follow-up flag on this message. */
   is_flagged?: boolean | null;
   /** Who set the flag: manual | ai. */
-  flagged_source?: "manual" | "ai" | string | null;
+  flagged_source?: "manual" | "ai" | "keyword" | string | null;
   flagged_at?: string | null;
 }
 

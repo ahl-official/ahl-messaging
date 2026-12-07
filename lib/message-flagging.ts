@@ -2,17 +2,24 @@
  * Periskope-style message flagging helpers.
  *
  * Manual: agents flag/unflag via POST /api/messages/[id]/flag.
- * AI: inbound text that looks like an external question / urgent ask
- *     is auto-flagged (flagged_source = 'ai') so it lands under the
- *     Flagged inbox chip until an agent replies (unflag-on-reply) or
- *     clears it manually.
- *
+ * Auto (inbound):
+ *   1) Skip internal contacts
+ *   2) Flag-on-keywords recipe (instant)
+ *   3) Custom AI prompt (LLM FLAG/SKIP) when saved; else heuristics
  * Complaints / service requests also auto-open tickets (DM + groups)
  * via lib/complaint-detection — see runInboundMessageIntelligence.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { maybeAutoTicketComplaintOrServiceRequest } from "@/lib/complaint-detection";
+import {
+  getAiFlaggingPromptForLlm,
+  getFlagOnKeywordsConfig,
+  getInternalFlaggingContacts,
+  isInternalFlaggingContact,
+  messageMatchesFlagKeywords,
+} from "@/lib/flagging-settings";
+import { chatCompletion } from "@/lib/openai";
 
 /** Heuristic matching Periskope's "external question" AI flagging. */
 export function shouldAiFlagInbound(content: string | null | undefined): boolean {
@@ -49,28 +56,51 @@ export function shouldAiFlagInbound(content: string | null | undefined): boolean
   return false;
 }
 
-/**
- * Flag a just-inserted inbound message as AI follow-up and bump the
- * contact into the Flagged chip. Fire-and-forget safe — swallows
- * missing-column errors when migrations are not applied yet.
- */
-export async function maybeAiFlagInboundMessage(
+async function shouldFlagViaLlm(
+  content: string,
+  prompt: string,
+): Promise<boolean | null> {
+  try {
+    const resp = await chatCompletion({
+      messages: [
+        {
+          role: "system",
+          content: `${prompt.trim()}
+
+You classify ONE inbound WhatsApp message.
+Reply with exactly FLAG or SKIP — no other words.`,
+        },
+        { role: "user", content: content.slice(0, 1500) },
+      ],
+      model: "gpt-4o-mini",
+      temperature: 0,
+      maxTokens: 8,
+      timeoutMs: 8000,
+    });
+    const answer = (resp.text ?? "").trim().toUpperCase();
+    if (answer.startsWith("FLAG")) return true;
+    if (answer.startsWith("SKIP")) return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function flagMessage(
   admin: SupabaseClient,
   opts: {
-    messageId: string | null | undefined;
+    messageId: string;
     contactId: string;
-    content: string | null | undefined;
+    source: "ai" | "keyword";
   },
 ): Promise<void> {
-  if (!opts.messageId || !shouldAiFlagInbound(opts.content)) return;
-
   const now = new Date().toISOString();
   try {
     const { error: msgErr } = await admin
       .from("messages")
       .update({
         is_flagged: true,
-        flagged_source: "ai",
+        flagged_source: opts.source,
         flagged_at: now,
       })
       .eq("id", opts.messageId);
@@ -86,6 +116,59 @@ export async function maybeAiFlagInboundMessage(
 }
 
 /**
+ * Flag a just-inserted inbound message for follow-up and bump the
+ * contact into the Flagged chip. Fire-and-forget safe.
+ */
+export async function maybeAiFlagInboundMessage(
+  admin: SupabaseClient,
+  opts: {
+    messageId: string | null | undefined;
+    contactId: string;
+    content: string | null | undefined;
+    /** Contact WhatsApp id — used for internal-contacts skip. */
+    contactWaId?: string | null;
+  },
+): Promise<void> {
+  if (!opts.messageId) return;
+
+  const [internal, keywordCfg, llmPrompt] = await Promise.all([
+    getInternalFlaggingContacts(),
+    getFlagOnKeywordsConfig(),
+    getAiFlaggingPromptForLlm(),
+  ]);
+
+  if (isInternalFlaggingContact(opts.contactWaId, internal)) return;
+
+  // Keyword recipe — instant, no LLM.
+  if (keywordCfg.enabled) {
+    const hit = messageMatchesFlagKeywords(opts.content, keywordCfg.keywords);
+    if (hit) {
+      await flagMessage(admin, {
+        messageId: opts.messageId,
+        contactId: opts.contactId,
+        source: "keyword",
+      });
+      return;
+    }
+  }
+
+  let shouldFlag = false;
+  if (llmPrompt) {
+    const llm = await shouldFlagViaLlm(String(opts.content ?? ""), llmPrompt);
+    shouldFlag = llm === null ? shouldAiFlagInbound(opts.content) : llm;
+  } else {
+    shouldFlag = shouldAiFlagInbound(opts.content);
+  }
+  if (!shouldFlag) return;
+
+  await flagMessage(admin, {
+    messageId: opts.messageId,
+    contactId: opts.contactId,
+    source: "ai",
+  });
+}
+
+/**
  * Inbound intelligence used by Meta / WAHA / Evolution webhooks:
  * question flagging + complaint/service-request auto-ticket (DM + groups).
  */
@@ -97,12 +180,14 @@ export async function runInboundMessageIntelligence(
     content: string | null | undefined;
     businessPhoneNumberId?: string | null;
     isGroup?: boolean;
+    contactWaId?: string | null;
   },
 ): Promise<void> {
   await maybeAiFlagInboundMessage(admin, {
     messageId: opts.messageId,
     contactId: opts.contactId,
     content: opts.content,
+    contactWaId: opts.contactWaId,
   });
   await maybeAutoTicketComplaintOrServiceRequest(admin, {
     messageId: opts.messageId,

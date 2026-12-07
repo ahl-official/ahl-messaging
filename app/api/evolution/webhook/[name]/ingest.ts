@@ -236,6 +236,7 @@ export async function handleMessageUpsert(
             content,
             businessPhoneNumberId: bpid,
             isGroup,
+            contactWaId: waId ?? null,
           });
         } catch {
           /* ignore */

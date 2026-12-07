@@ -571,6 +571,7 @@ async function processWebhook(body: WAWebhookBody) {
               content: storedContent,
               businessPhoneNumberId: businessPhoneNumberId ?? null,
               isGroup: false,
+              contactWaId: waId ?? null,
             }),
           );
         }

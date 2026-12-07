@@ -425,6 +425,7 @@ export async function POST(
               content: body_text || null,
               businessPhoneNumberId: bpid,
               isGroup,
+              contactWaId: contactWaId ?? null,
             });
           } catch {
             /* ignore */

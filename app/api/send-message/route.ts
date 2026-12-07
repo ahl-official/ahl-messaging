@@ -600,28 +600,24 @@ export async function POST(request: NextRequest) {
     .eq("id", contactId)
     .then(() => {}, () => {});
 
-  // Periskope "unflag on reply": any agent outbound clears flagged
-  // messages on this chat and drops the chat-level Flagged chip.
-  void (async () => {
+  // Periskope "unflag on reply" — respects Settings → AI → Flagging mode
+  // (clear all vs only the quoted message).
+  let flagClear: {
+    mode: string;
+    cleared_message_ids: string[];
+    contact_is_flagged: boolean;
+  } | null = null;
+  if (contactId) {
     try {
-      await admin
-        .from("messages")
-        .update({
-          is_flagged: false,
-          flagged_source: null,
-          flagged_at: null,
-        })
-        .eq("contact_id", contactId)
-        .eq("is_flagged", true);
-      await admin
-        .from("contacts")
-        .update({ is_flagged: false, flagged_at: null })
-        .eq("id", contactId)
-        .eq("is_flagged", true);
+      const { unflagOnHumanReply } = await import("@/lib/unflag-on-reply");
+      flagClear = await unflagOnHumanReply(admin, {
+        contactId,
+        replyToWaMessageId: body.reply_to_wa_message_id ?? null,
+      });
     } catch {
       /* ignore — flag columns may not be migrated yet */
     }
-  })();
+  }
 
   // Log this outbound onto the CRM activity timeline. Fire-and-forget
   // — never block the send response on it. Lazy import keeps this
@@ -639,5 +635,8 @@ export async function POST(request: NextRequest) {
     ).catch(() => {});
   }
 
-  return NextResponse.json({ message: inserted }, { status: 200 });
+  return NextResponse.json(
+    { message: inserted, flag_clear: flagClear },
+    { status: 200 },
+  );
 }
