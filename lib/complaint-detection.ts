@@ -194,6 +194,22 @@ export async function maybeAutoTicketComplaintOrServiceRequest(
       kind: "status_change",
     });
 
+    // Phase 1 step 3 — department + person from topic rules.
+    try {
+      const { applyTicketAutoAssign } = await import("@/lib/ticket-auto-assign");
+      await applyTicketAutoAssign(admin, {
+        ticketId,
+        title: detection.title,
+        description,
+        categoryLabel: detection.categoryLabel,
+      });
+    } catch (e) {
+      console.warn(
+        "[complaint-detection] auto-assign failed:",
+        e instanceof Error ? e.message : e,
+      );
+    }
+
     console.log(
       `[complaint-detection] auto-ticket ${ticketId} kind=${detection.kind} contact=${opts.contactId}`,
     );

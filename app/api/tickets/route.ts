@@ -250,5 +250,35 @@ export async function POST(request: NextRequest) {
     kind: "status_change",
   });
 
+  // Auto-assign person/department when creator left assignee blank.
+  if (!body.assigned_to) {
+    try {
+      const { applyTicketAutoAssign } = await import("@/lib/ticket-auto-assign");
+      const category =
+        typeof body.fields?.category === "string"
+          ? body.fields.category.trim()
+          : null;
+      await applyTicketAutoAssign(admin, {
+        ticketId: created.id as string,
+        title,
+        description: (body.description ?? "").trim() || null,
+        categoryLabel: category,
+      });
+      const { data: refreshed } = await admin
+        .from("tickets")
+        .select("*")
+        .eq("id", created.id)
+        .maybeSingle();
+      if (refreshed) {
+        return NextResponse.json({ ticket: refreshed }, { status: 201 });
+      }
+    } catch (e) {
+      console.warn(
+        "[tickets] auto-assign failed:",
+        e instanceof Error ? e.message : e,
+      );
+    }
+  }
+
   return NextResponse.json({ ticket: created }, { status: 201 });
 }
