@@ -234,6 +234,7 @@ export async function handleMessageUpsert(
             messageId: row?.id,
             contactId: contact.id,
             content,
+            contactWaId: waId ?? null,
           });
         } catch {
           /* ignore */

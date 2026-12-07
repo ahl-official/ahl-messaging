@@ -1997,6 +1997,14 @@ export async function runAutomation(opts: {
     })
     .eq("id", contact.id);
 
+  // Periskope default: AI reply clears Flagged unless the operator
+  // enabled "keep flagged after AI replies" in Settings → AI → Flagging.
+  void import("@/lib/unflag-on-reply")
+    .then(({ unflagOnAiReply }) =>
+      unflagOnAiReply(admin, { contactId: contact.id }),
+    )
+    .catch(() => {});
+
   // Log success — flip the processing claim to success on the same row
   // so the partial unique index keeps blocking any future re-fire on
   // this trigger_message_id (e.g. a delayed sweep).

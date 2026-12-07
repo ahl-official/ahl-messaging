@@ -570,6 +570,7 @@ async function processWebhook(body: WAWebhookBody) {
               messageId: insertedRow.id as string,
               contactId: contact.id,
               content: storedContent,
+              contactWaId: waId ?? null,
             }),
           );
         }

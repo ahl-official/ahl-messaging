@@ -426,6 +426,7 @@ export async function POST(
               messageId: row?.id,
               contactId: contact.id,
               content: body_text || null,
+              contactWaId: contactWaId ?? null,
             });
           } catch {
             /* ignore */

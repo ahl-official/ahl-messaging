@@ -867,29 +867,49 @@ export function ChatWindow({
           throw new Error(json.error ?? "Send failed");
         }
         const real = json.message as Message;
+        const flagClear = json.flag_clear as
+          | {
+              mode?: string;
+              cleared_message_ids?: string[];
+              contact_is_flagged?: boolean;
+            }
+          | null
+          | undefined;
+        const clearedIds = new Set(flagClear?.cleared_message_ids ?? []);
+        // Missing flag_clear (older server) → clear all (legacy behaviour).
+        const clearAll =
+          flagClear == null || flagClear.mode === "all_on_reply";
         // Race-safe replace: if realtime / polling already inserted the real
         // row before this resolved, drop the optimistic instead of mapping
         // (otherwise both versions stay in state → React duplicate-key warn).
         setMessages((prev) => {
-          const cleared = prev.map((m) =>
-            m.is_flagged
-              ? { ...m, is_flagged: false, flagged_source: null, flagged_at: null }
-              : m,
-          );
-          if (cleared.some((m) => m.id === real.id)) {
-            return cleared.filter((m) => m.id !== optimisticId);
+          const withFlags = prev.map((m) => {
+            if (!m.is_flagged) return m;
+            if (clearAll || clearedIds.has(m.id)) {
+              return {
+                ...m,
+                is_flagged: false,
+                flagged_source: null,
+                flagged_at: null,
+              };
+            }
+            return m;
+          });
+          if (withFlags.some((m) => m.id === real.id)) {
+            return withFlags.filter((m) => m.id !== optimisticId);
           }
-          return cleared.map((m) => (m.id === optimisticId ? real : m));
+          return withFlags.map((m) => (m.id === optimisticId ? real : m));
         });
-        // Periskope unflag-on-reply — server cleared DB; sync chip + header.
-        if (contact.is_flagged) {
-          contact.is_flagged = false;
-          contact.flagged_at = null;
-          setFlagged(false);
+        // Sync chat-level Flagged chip from server result.
+        if (flagClear && typeof flagClear.contact_is_flagged === "boolean") {
+          const next = flagClear.contact_is_flagged;
+          contact.is_flagged = next;
+          contact.flagged_at = next ? contact.flagged_at : null;
+          setFlagged(next);
           emitContactFlagChanged({
             contactId: contact.id,
-            is_flagged: false,
-            flagged_at: null,
+            is_flagged: next,
+            flagged_at: next ? contact.flagged_at ?? null : null,
           });
         }
       } catch (e) {
