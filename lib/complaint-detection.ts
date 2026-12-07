@@ -106,30 +106,52 @@ export async function maybeAutoTicketComplaintOrServiceRequest(
 
   // Dedup: one auto-ticket per source message.
   try {
+    const { applyTicketAutoAssign } = await import("@/lib/ticket-auto-assign");
+
     const { data: existing } = await admin
       .from("tickets")
-      .select("id")
+      .select("id, assigned_to")
       .eq("source_message_id", opts.messageId)
       .maybeSingle();
     if (existing?.id) {
+      // Ensure lead-owner assign even if ticket was created before that logic.
+      if (!existing.assigned_to) {
+        await applyTicketAutoAssign(admin, {
+          ticketId: existing.id as string,
+          contactId: opts.contactId,
+          title: detection.title,
+          description: opts.content,
+          categoryLabel: detection.categoryLabel,
+        });
+      }
       return { createdTicketId: existing.id as string, detection };
     }
 
     // Soft dedup: don't flood if this chat already has an open AI-ish
-    // ticket in the last 12h (title prefix match).
+    // ticket in the last 12h (title prefix match). Still (re)assign owner.
     const since = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
     const titlePrefix =
       detection.kind === "complaint" ? "Complaint:" : "Service request:";
     const { data: recent } = await admin
       .from("tickets")
-      .select("id")
+      .select("id, assigned_to")
       .eq("contact_id", opts.contactId)
       .not("status", "in", '("resolved","closed")')
       .ilike("title", `${titlePrefix}%`)
       .gte("created_at", since)
       .limit(1);
     if ((recent ?? []).length > 0) {
-      return { createdTicketId: null, detection };
+      const openId = recent![0].id as string;
+      if (!recent![0].assigned_to) {
+        await applyTicketAutoAssign(admin, {
+          ticketId: openId,
+          contactId: opts.contactId,
+          title: detection.title,
+          description: opts.content,
+          categoryLabel: detection.categoryLabel,
+        });
+      }
+      return { createdTicketId: openId, detection };
     }
 
     const description = [
@@ -194,9 +216,8 @@ export async function maybeAutoTicketComplaintOrServiceRequest(
       kind: "status_change",
     });
 
-    // Phase 1 step 3 — department + person from topic rules.
+    // Phase 1 step 3 — assign to lead owner + set department from topic.
     try {
-      const { applyTicketAutoAssign } = await import("@/lib/ticket-auto-assign");
       await applyTicketAutoAssign(admin, {
         ticketId,
         contactId: opts.contactId,
