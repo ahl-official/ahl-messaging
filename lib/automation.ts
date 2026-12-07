@@ -2609,17 +2609,24 @@ async function pushAiCollectedToAhlSheet(opts: {
   }
 
   // Prefer update if we already pushed (AI or trigger) recently.
-  // Returning handoff / reconsult older than 12h → start (new retarget row
-  // for CRM agents), matching n8n smart-sync behaviour.
+  // n8n maps flow_event=start + existing phone → "Retarget: Append NEW Row".
+  // Only use start for a true cold/returning re-open after 12h with no
+  // recent trigger sheet hit — never for mid-chat AI follow-ups.
   let flowEvent: "start" | "update" =
     prevUtm.__ai_sheet_sig || prevUtm.__ai_sheet_pushed_at
       ? "update"
       : "start";
-  if (forcePush && returning) {
+
+  const sheetTouchAgeMs = (() => {
     const pushedAt = String(prevUtm.__ai_sheet_pushed_at ?? "");
-    const ageMs = pushedAt ? Date.now() - Date.parse(pushedAt) : Infinity;
-    flowEvent = Number.isFinite(ageMs) && ageMs < 12 * 60 * 60_000 ? "update" : "start";
-  } else if (flowEvent === "start") {
+    if (!pushedAt) return Infinity;
+    const ms = Date.now() - Date.parse(pushedAt);
+    return Number.isFinite(ms) ? ms : Infinity;
+  })();
+
+  // Trigger flow already wrote the sheet in the last 24h?
+  let triggerSheetedRecently = false;
+  {
     const cutoff = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
     const { data: recentRuns } = await admin
       .from("trigger_runs")
@@ -2634,8 +2641,22 @@ async function pushAiCollectedToAhlSheet(opts: {
         .select("run_id", { count: "exact", head: true })
         .in("run_id", runIds)
         .eq("key", "__flow_webhook_count");
-      if ((count ?? 0) > 0) flowEvent = "update";
+      triggerSheetedRecently = (count ?? 0) > 0;
     }
+  }
+
+  if (flowEvent === "start" && triggerSheetedRecently) {
+    flowEvent = "update";
+  }
+
+  if (forcePush && returning) {
+    // Fresh callback row only when neither AI nor trigger touched the
+    // sheet in the last 12h. Previously, missing __ai_sheet_pushed_at
+    // forced start even when the UTM flow had already appended a row —
+    // that created same-day duplicates (Sachin / Kamil / Amit / …).
+    const recentEnough =
+      sheetTouchAgeMs < 12 * 60 * 60_000 || triggerSheetedRecently;
+    flowEvent = recentEnough ? "update" : "start";
   }
 
   const utmParams: Record<string, unknown> = {};
