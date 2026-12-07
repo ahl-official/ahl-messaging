@@ -81,7 +81,7 @@ export function TicketAssignRulesPanel() {
         className="flex w-full items-center gap-2 px-5 py-2 text-left text-xs font-medium text-muted-foreground hover:bg-secondary/40 hover:text-foreground"
       >
         <Settings2 className="h-3.5 w-3.5" />
-        Auto-assign rules (topic → department / person)
+        Auto-assign (lead owner + topic → department)
         <span className="ml-auto text-[10px] uppercase tracking-wide">
           {open ? "Hide" : "Show"}
         </span>

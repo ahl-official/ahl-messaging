@@ -199,6 +199,7 @@ export async function maybeAutoTicketComplaintOrServiceRequest(
       const { applyTicketAutoAssign } = await import("@/lib/ticket-auto-assign");
       await applyTicketAutoAssign(admin, {
         ticketId,
+        contactId: opts.contactId,
         title: detection.title,
         description,
         categoryLabel: detection.categoryLabel,

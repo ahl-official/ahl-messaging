@@ -1,10 +1,15 @@
 /**
- * Phase 1 step 3 — auto-assign tickets to person / department by topic.
+ * Phase 1 step 3 — auto-assign tickets for CRM agents.
  *
- * Rules live in app_settings (`ticket_auto_assign_rules`). Defaults map
- * AHL salon language → ticket department field + workspace team for
- * assignee pick (least open tickets). Disable with AUTO_TICKET_ASSIGN=0
- * or rules.enabled=false.
+ * Person (primary): same agent who already owns the WhatsApp lead —
+ *   1) contacts.assigned_to (auth user id) → team_members.user_id
+ *   2) else contacts.lsq_owner_email → team_members.email
+ * Department (secondary): keyword rules → Sales/Service/Ops/Accounts.
+ * Fallback person: only if the lead has no owner — least-loaded member
+ *   on the rule's team (e.g. CRM).
+ *
+ * Rules live in app_settings (`ticket_auto_assign_rules`).
+ * Disable with AUTO_TICKET_ASSIGN=0 or rules.enabled=false.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -35,7 +40,7 @@ export type TicketAssignRulesConfig = {
 export const DEFAULT_TICKET_ASSIGN_RULES: TicketAssignRulesConfig = {
   enabled: true,
   instructions:
-    "Refunds / billing / money → Accounts (CRM team). Complaints / bad experience → Service (CRM). Appointments / repair / touch-up / service request → Service (Date Align). Price / package / new buy → Sales. Branch / delivery / slot ops → Ops (HT Done).",
+    "Always assign the ticket to the CRM agent who owns that lead (inbox assignee or LSQ owner). Keywords only set Department. Fallback team pick is used only when the lead has no owner. Refunds→Accounts, complaints/service→Service, price→Sales, branch/slot→Ops.",
   rules: [
     {
       id: "billing",
@@ -199,13 +204,108 @@ export type TicketAssignResult = {
   reason: string;
 };
 
+/** Resolve the CRM agent who already owns this WhatsApp lead. */
+async function resolveLeadOwnerMember(
+  admin: SupabaseClient,
+  contactId: string | null | undefined,
+): Promise<{ id: string; email: string; via: "assigned_to" | "lsq_owner_email" } | null> {
+  if (!contactId) return null;
+
+  const { data: contact } = await admin
+    .from("contacts")
+    .select("assigned_to, lsq_owner_email")
+    .eq("id", contactId)
+    .maybeSingle();
+  if (!contact) return null;
+
+  const authUserId = (contact.assigned_to as string | null) ?? null;
+  if (authUserId) {
+    const { data: byUser } = await admin
+      .from("team_members")
+      .select("id, email")
+      .eq("user_id", authUserId)
+      .eq("is_active", true)
+      .maybeSingle();
+    if (byUser?.id) {
+      return {
+        id: byUser.id as string,
+        email: byUser.email as string,
+        via: "assigned_to",
+      };
+    }
+  }
+
+  const ownerEmail = String(contact.lsq_owner_email ?? "")
+    .trim()
+    .toLowerCase();
+  if (ownerEmail) {
+    const { data: byEmail } = await admin
+      .from("team_members")
+      .select("id, email")
+      .eq("is_active", true)
+      .ilike("email", ownerEmail)
+      .maybeSingle();
+    if (byEmail?.id) {
+      return {
+        id: byEmail.id as string,
+        email: byEmail.email as string,
+        via: "lsq_owner_email",
+      };
+    }
+  }
+
+  return null;
+}
+
+async function pickLeastLoadedOnTeam(
+  admin: SupabaseClient,
+  teamName: string,
+): Promise<{ id: string; email: string } | null> {
+  const { data: team } = await admin
+    .from("teams")
+    .select("id, name")
+    .ilike("name", teamName)
+    .maybeSingle();
+  if (!team?.id) return null;
+
+  const { data: members } = await admin
+    .from("team_members")
+    .select("id, email")
+    .eq("is_active", true)
+    .eq("team_id", team.id)
+    .eq("pending_approval", false);
+  const list = members ?? [];
+  if (list.length === 0) return null;
+
+  const ids = list.map((m) => m.id as string);
+  const { data: openRows } = await admin
+    .from("tickets")
+    .select("assigned_to")
+    .in("assigned_to", ids)
+    .not("status", "in", '("resolved","closed")');
+  const counts = new Map<string, number>();
+  for (const id of ids) counts.set(id, 0);
+  for (const row of openRows ?? []) {
+    const a = row.assigned_to as string | null;
+    if (a && counts.has(a)) counts.set(a, (counts.get(a) ?? 0) + 1);
+  }
+  list.sort((a, b) => {
+    const ca = counts.get(a.id as string) ?? 0;
+    const cb = counts.get(b.id as string) ?? 0;
+    if (ca !== cb) return ca - cb;
+    return String(a.email).localeCompare(String(b.email));
+  });
+  return { id: list[0].id as string, email: list[0].email as string };
+}
+
 /**
- * Resolve department + assignee for a new/open ticket from text + rules.
- * Does not write — caller applies the result.
+ * Resolve department + assignee for a new/open ticket.
+ * Person follows the lead owner; department follows keyword rules.
  */
 export async function resolveTicketAssignment(
   admin: SupabaseClient,
   opts: {
+    contactId?: string | null;
     title?: string | null;
     description?: string | null;
     categoryLabel?: string | null;
@@ -230,12 +330,15 @@ export async function resolveTicketAssignment(
     return { ...empty, reason: "rules_disabled" };
   }
 
+  // 1) CRM lead owner wins for the person.
+  const leadOwner = await resolveLeadOwnerMember(admin, opts.contactId);
+
+  // 2) Keywords → department (+ optional fixed email / fallback team).
   const blob = [opts.categoryLabel, opts.title, opts.description]
     .filter(Boolean)
     .join("\n");
   let rule = matchTicketAssignRule(blob, config.rules);
   if (!rule) {
-    // Category-only fallback when keywords miss.
     const cat = String(opts.categoryLabel ?? "").toLowerCase();
     if (cat.includes("complaint")) {
       rule = matchTicketAssignRule("complaint", config.rules);
@@ -243,14 +346,15 @@ export async function resolveTicketAssignment(
       rule = matchTicketAssignRule("service request", config.rules);
     }
   }
-  if (!rule) {
-    return { ...empty, reason: "no_rule_match" };
-  }
 
-  let assignedTo: string | null = null;
-  let assigneeEmail: string | null = null;
+  let assignedTo: string | null = leadOwner?.id ?? null;
+  let assigneeEmail: string | null = leadOwner?.email ?? null;
+  let reason = leadOwner
+    ? `lead_owner_${leadOwner.via}`
+    : "no_lead_owner";
 
-  if (rule.assignee_email) {
+  // Explicit rule email only if lead has no owner (override for routing quirks).
+  if (!assignedTo && rule?.assignee_email) {
     const { data: byEmail } = await admin
       .from("team_members")
       .select("id, email")
@@ -260,56 +364,35 @@ export async function resolveTicketAssignment(
     if (byEmail?.id) {
       assignedTo = byEmail.id as string;
       assigneeEmail = byEmail.email as string;
+      reason = "rule_email";
     }
   }
 
-  if (!assignedTo && rule.team_name) {
-    const { data: team } = await admin
-      .from("teams")
-      .select("id, name")
-      .ilike("name", rule.team_name)
-      .maybeSingle();
-    if (team?.id) {
-      const { data: members } = await admin
-        .from("team_members")
-        .select("id, email")
-        .eq("is_active", true)
-        .eq("team_id", team.id)
-        .eq("pending_approval", false);
-      const list = members ?? [];
-      if (list.length > 0) {
-        // Least open tickets wins; ties → stable by email.
-        const ids = list.map((m) => m.id as string);
-        const { data: openRows } = await admin
-          .from("tickets")
-          .select("assigned_to")
-          .in("assigned_to", ids)
-          .not("status", "in", '("resolved","closed")');
-        const counts = new Map<string, number>();
-        for (const id of ids) counts.set(id, 0);
-        for (const row of openRows ?? []) {
-          const a = row.assigned_to as string | null;
-          if (a && counts.has(a)) counts.set(a, (counts.get(a) ?? 0) + 1);
-        }
-        list.sort((a, b) => {
-          const ca = counts.get(a.id as string) ?? 0;
-          const cb = counts.get(b.id as string) ?? 0;
-          if (ca !== cb) return ca - cb;
-          return String(a.email).localeCompare(String(b.email));
-        });
-        assignedTo = list[0].id as string;
-        assigneeEmail = list[0].email as string;
-      }
+  // Unowned lead → fall back to least-loaded on mapped team (usually CRM).
+  if (!assignedTo && rule?.team_name) {
+    const picked = await pickLeastLoadedOnTeam(admin, rule.team_name);
+    if (picked) {
+      assignedTo = picked.id;
+      assigneeEmail = picked.email;
+      reason = "fallback_team";
     }
+  }
+
+  if (!rule && !assignedTo) {
+    return { ...empty, reason: "no_rule_match_and_no_owner" };
   }
 
   return {
-    department: rule.department,
+    department: rule?.department ?? null,
     assigned_to: assignedTo,
     assignee_email: assigneeEmail,
-    team_name: rule.team_name ?? null,
-    rule_id: rule.id,
-    reason: assignedTo ? "assigned" : "department_only",
+    team_name: rule?.team_name ?? null,
+    rule_id: rule?.id ?? null,
+    reason: assignedTo
+      ? reason
+      : rule
+        ? "department_only"
+        : reason,
   };
 }
 
@@ -318,6 +401,7 @@ export async function applyTicketAutoAssign(
   admin: SupabaseClient,
   opts: {
     ticketId: string;
+    contactId?: string | null;
     title?: string | null;
     description?: string | null;
     categoryLabel?: string | null;
@@ -359,8 +443,8 @@ export async function applyTicketAutoAssign(
   }
 
   const note = result.assigned_to
-    ? `Auto-assigned to ${result.assignee_email ?? "teammate"} (${result.department ?? "n/a"}) via rule ${result.rule_id}`
-    : `Auto-set department ${result.department} via rule ${result.rule_id} (no teammate on team ${result.team_name ?? "—"})`;
+    ? `Auto-assigned to lead owner ${result.assignee_email ?? "teammate"} (${result.department ?? "dept n/a"}; ${result.reason})`
+    : `Auto-set department ${result.department} (${result.reason}; no lead owner / team member)`;
 
   await admin.from("ticket_comments").insert({
     ticket_id: opts.ticketId,

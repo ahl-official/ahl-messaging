@@ -260,6 +260,7 @@ export async function POST(request: NextRequest) {
           : null;
       await applyTicketAutoAssign(admin, {
         ticketId: created.id as string,
+        contactId: body.contact_id || null,
         title,
         description: (body.description ?? "").trim() || null,
         categoryLabel: category,
