@@ -56,6 +56,26 @@ interface ResponseTimeRow {
   samples: number;
 }
 
+interface TicketKpis {
+  created_in_range: number;
+  open_now: number;
+  unassigned_open_now: number;
+  resolved_in_range: number;
+}
+
+interface ComplaintResolutionOverview {
+  created_in_range: number;
+  resolved_in_range: number;
+  resolution_rate: number | null;
+  avg_resolution_minutes: number | null;
+  by_category: Array<{
+    category: string;
+    created: number;
+    resolved: number;
+    avg_resolution_minutes: number | null;
+  }>;
+}
+
 interface OverviewResponse {
   range: {
     since_hours: number;
@@ -86,6 +106,8 @@ interface OverviewResponse {
   top_tags: TagRow[];
   peak_hours: Array<{ hour: number; count: number }>;
   response_time: ResponseTimeRow[];
+  tickets: TicketKpis;
+  complaint_resolution: ComplaintResolutionOverview;
 }
 
 export async function GET(request: NextRequest) {
@@ -484,6 +506,151 @@ export async function GET(request: NextRequest) {
           ).toFixed(1),
         );
 
+  // ---- Tickets + complaint resolution analytics (Phase 1) ----
+  const openStatuses = ["open", "in_progress", "waiting"];
+
+  let openNowQ = admin
+    .from("tickets")
+    .select("id", { count: "exact", head: true })
+    .in("status", openStatuses);
+  let unassignedOpenNowQ = admin
+    .from("tickets")
+    .select("id", { count: "exact", head: true })
+    .in("status", openStatuses)
+    .is("assigned_to", null);
+
+  if (scopeBpids !== null) {
+    openNowQ = openNowQ.in("business_phone_number_id", scopeBpids);
+    unassignedOpenNowQ = unassignedOpenNowQ.in(
+      "business_phone_number_id",
+      scopeBpids,
+    );
+  }
+
+  let ticketsCreatedQ = admin
+    .from("tickets")
+    .select("id,status,created_at,resolved_at,closed_at,assigned_to")
+    .gte("created_at", sinceIso);
+  if (scopeBpids !== null) {
+    ticketsCreatedQ = ticketsCreatedQ.in("business_phone_number_id", scopeBpids);
+  }
+
+  const [openNowRes, unassignedOpenNowRes, ticketsCreatedRes] =
+    await Promise.all([openNowQ, unassignedOpenNowQ, ticketsCreatedQ]);
+
+  const ticketsCreated = (ticketsCreatedRes.data ?? []) as Array<{
+    id: string;
+    status: string;
+    created_at: string;
+    resolved_at: string | null;
+    closed_at: string | null;
+    assigned_to: string | null;
+  }>;
+
+  const resolvedInRange = ticketsCreated.filter((t) =>
+    ["resolved", "closed"].includes(t.status),
+  ).length;
+
+  const ticketKpis: TicketKpis = {
+    created_in_range: ticketsCreated.length,
+    open_now: openNowRes.count ?? 0,
+    unassigned_open_now: unassignedOpenNowRes.count ?? 0,
+    resolved_in_range: resolvedInRange,
+  };
+
+  // Category resolution (Complaint | Service request)
+  const [catDefRes] = await Promise.all([
+    admin
+      .from("ticket_field_defs")
+      .select("id")
+      .eq("key", "category")
+      .eq("is_active", true)
+      .maybeSingle(),
+  ]);
+
+  const catDefId = (catDefRes.data as { id: string } | null)?.id ?? null;
+  const ticketIdToCategory = new Map<string, string>();
+
+  if (catDefId && ticketsCreated.length > 0) {
+    const ids = ticketsCreated.map((t) => t.id);
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const { data: fvs } = await admin
+        .from("ticket_field_values")
+        .select("ticket_id,value_text")
+        .eq("field_def_id", catDefId)
+        .in("ticket_id", chunk);
+      for (const fv of fvs ?? []) {
+        ticketIdToCategory.set(
+          String(fv.ticket_id),
+          String(fv.value_text ?? ""),
+        );
+      }
+    }
+  }
+
+  const categoryBuckets = ["Complaint", "Service request"];
+  const byCat: Record<
+    string,
+    { created: number; resolved: number; resolutionMinutes: number[] }
+  > = {};
+  for (const c of categoryBuckets) {
+    byCat[c] = { created: 0, resolved: 0, resolutionMinutes: [] };
+  }
+
+  for (const t of ticketsCreated) {
+    const category = ticketIdToCategory.get(t.id) ?? "Other";
+    const isComplaintCat = categoryBuckets.includes(category);
+    if (!isComplaintCat) continue;
+
+    byCat[category].created += 1;
+
+    const isResolved = ["resolved", "closed"].includes(t.status);
+    if (!isResolved) continue;
+
+    byCat[category].resolved += 1;
+    const resolvedAt =
+      t.status === "resolved" ? t.resolved_at : t.closed_at;
+    if (!resolvedAt) continue;
+    const createdMs = new Date(t.created_at).getTime();
+    const resolvedMs = new Date(resolvedAt).getTime();
+    if (!Number.isFinite(createdMs) || !Number.isFinite(resolvedMs)) continue;
+    const minutes = (resolvedMs - createdMs) / 60_000;
+    if (minutes < 0) continue;
+    byCat[category].resolutionMinutes.push(minutes);
+  }
+
+  const totalComplaintCreated =
+    byCat["Complaint"].created + byCat["Service request"].created;
+  const totalComplaintResolved =
+    byCat["Complaint"].resolved + byCat["Service request"].resolved;
+
+  function avgOrNull(nums: number[]): number | null {
+    if (nums.length === 0) return null;
+    return Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(1));
+  }
+
+  const allMinutes = [
+    ...byCat["Complaint"].resolutionMinutes,
+    ...byCat["Service request"].resolutionMinutes,
+  ];
+
+  const complaintResolution: ComplaintResolutionOverview = {
+    created_in_range: totalComplaintCreated,
+    resolved_in_range: totalComplaintResolved,
+    resolution_rate:
+      totalComplaintCreated > 0
+        ? Number((totalComplaintResolved / totalComplaintCreated).toFixed(3))
+        : null,
+    avg_resolution_minutes: avgOrNull(allMinutes),
+    by_category: categoryBuckets.map((c) => ({
+      category: c,
+      created: byCat[c].created,
+      resolved: byCat[c].resolved,
+      avg_resolution_minutes: avgOrNull(byCat[c].resolutionMinutes),
+    })),
+  };
+
   const out: OverviewResponse = {
     range: { since_hours: hours, since_iso: sinceIso, until_iso: untilIso },
     scope: {
@@ -513,6 +680,8 @@ export async function GET(request: NextRequest) {
     top_tags: topTags,
     peak_hours: hourly.map((count, hour) => ({ hour, count })),
     response_time: responseTime,
+    tickets: ticketKpis,
+    complaint_resolution: complaintResolution,
   };
 
   return NextResponse.json(out);

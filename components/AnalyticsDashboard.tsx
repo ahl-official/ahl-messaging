@@ -71,6 +71,24 @@ interface Overview {
     median_minutes: number;
     samples: number;
   }>;
+  tickets: {
+    created_in_range: number;
+    open_now: number;
+    unassigned_open_now: number;
+    resolved_in_range: number;
+  };
+  complaint_resolution: {
+    created_in_range: number;
+    resolved_in_range: number;
+    resolution_rate: number | null;
+    avg_resolution_minutes: number | null;
+    by_category: Array<{
+      category: string;
+      created: number;
+      resolved: number;
+      avg_resolution_minutes: number | null;
+    }>;
+  };
 }
 
 interface NumberOption {
@@ -223,6 +241,16 @@ export function AnalyticsDashboard() {
             >
               <motion.div variants={revealItem}>
                 <KpiStrip kpis={data.kpis} />
+              </motion.div>
+
+              <motion.div
+                className="grid gap-6 lg:grid-cols-2"
+                variants={revealItem}
+              >
+                <TicketsAnalyticsCard tickets={data.tickets} />
+                <ComplaintResolutionCard
+                  complaint={data.complaint_resolution}
+                />
               </motion.div>
 
               <motion.div
@@ -461,6 +489,109 @@ function KpiCard({
         </span>
       </div>
       <div className="mt-2 text-2xl font-bold tracking-tight tabular-nums">
+        {value}
+      </div>
+    </div>
+  );
+}
+
+// =================================================================== //
+// Ticket analytics (Phase 1)                                       //
+// =================================================================== //
+
+function TicketsAnalyticsCard({
+  tickets,
+}: {
+  tickets: Overview["tickets"];
+}) {
+  return (
+    <section className="rounded-2xl border bg-card p-4 shadow-sm">
+      <header className="mb-3 flex items-center justify-between">
+        <h3 className="text-sm font-semibold">Ticket analytics</h3>
+        <span className="text-[11px] text-muted-foreground">
+          Phase 1 stats · {tickets.resolved_in_range} resolved in range
+        </span>
+      </header>
+
+      <div className="grid grid-cols-2 gap-3">
+        <MiniStat label="Created (range)" value={NUM(tickets.created_in_range)} />
+        <MiniStat label="Open now" value={NUM(tickets.open_now)} />
+        <MiniStat
+          label="Unassigned open"
+          value={NUM(tickets.unassigned_open_now)}
+        />
+        <MiniStat
+          label="Resolved in range"
+          value={NUM(tickets.resolved_in_range)}
+        />
+      </div>
+    </section>
+  );
+}
+
+function ComplaintResolutionCard({
+  complaint,
+}: {
+  complaint: Overview["complaint_resolution"];
+}) {
+  const rate =
+    complaint.resolution_rate === null
+      ? null
+      : `${Math.round(complaint.resolution_rate * 1000) / 10}%`;
+
+  return (
+    <section className="rounded-2xl border bg-card p-4 shadow-sm">
+      <header className="mb-3 flex items-center justify-between">
+        <h3 className="text-sm font-semibold">Complaint resolution</h3>
+        <span className="text-[11px] text-muted-foreground">
+          Resolution rate: {rate ?? "—"}
+        </span>
+      </header>
+
+      <div className="grid grid-cols-2 gap-3">
+        <MiniStat
+          label="Complaint/SR created (range)"
+          value={NUM(complaint.created_in_range)}
+        />
+        <MiniStat
+          label="Resolved (range)"
+          value={NUM(complaint.resolved_in_range)}
+        />
+        <MiniStat
+          label="Avg time to resolve"
+          value={complaint.avg_resolution_minutes === null ? "—" : `${complaint.avg_resolution_minutes} min`}
+        />
+        <div className="rounded-xl border bg-secondary/20 p-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Breakdown
+          </div>
+          <div className="mt-2 space-y-1 text-xs">
+            {complaint.by_category.map((c) => {
+              const r =
+                c.created > 0 ? Math.round((c.resolved / c.created) * 100) : 0;
+              return (
+                <div key={c.category} className="flex items-center justify-between">
+                  <span className="text-muted-foreground">{c.category}</span>
+                  <span className="font-mono tabular-nums text-foreground">
+                    {NUM(c.resolved)}/{NUM(c.created)} ({r}%)
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border bg-secondary/20 p-3">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        {label}
+      </div>
+      <div className="mt-2 text-lg font-semibold tracking-tight tabular-nums">
         {value}
       </div>
     </div>
