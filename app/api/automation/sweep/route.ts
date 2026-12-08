@@ -195,11 +195,14 @@ export async function POST(request: NextRequest): Promise<NextResponse<SweepResu
     // same inbound when two cron ticks overlap.
     const { data: priorLogs } = await admin
       .from("automation_logs")
-      .select("id, status")
+      .select("id, status, skip_reason")
       .eq("trigger_message_id", latest.id)
-      .or("status.in.(success,failed),and(status.eq.skipped,skip_reason.eq.stale_trigger_newer_inbound)")
-      .limit(1);
-    if (priorLogs && priorLogs.length > 0) continue;
+      .or("status.in.(success,failed),and(status.eq.skipped,skip_reason.in.(stale_trigger_newer_inbound,\"empty output after sanitize\"))")
+      .limit(5);
+    const handledRows = (priorLogs ?? []) as Array<{ skip_reason: string | null }>;
+    const emptyRuns = handledRows.filter((l) => l.skip_reason === "empty output after sanitize").length;
+    // Empty output is often a one-off glitch: allow one sweep retry, then stop.
+    if (handledRows.length > emptyRuns || emptyRuns >= 2) continue;
 
     // All gates passed — fire the bot. We `await` so a single tick
     // doesn't blow past the maxDuration budget by spawning many
