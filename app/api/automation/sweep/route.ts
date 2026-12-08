@@ -158,6 +158,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<SweepResu
       .select("id, contact_id, direction, timestamp, sent_by_email")
       .eq("contact_id", c.id)
       .order("timestamp", { ascending: false })
+      .order("id", { ascending: false })
       .limit(1);
     const latest = (latestRows?.[0] ?? null) as MessageRow | null;
     if (!latest) continue;
@@ -196,7 +197,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<SweepResu
       .from("automation_logs")
       .select("id, status")
       .eq("trigger_message_id", latest.id)
-      .in("status", ["success", "failed"])
+      .or("status.in.(success,failed),and(status.eq.skipped,skip_reason.eq.stale_trigger_newer_inbound)")
       .limit(1);
     if (priorLogs && priorLogs.length > 0) continue;
 

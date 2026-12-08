@@ -59,6 +59,7 @@ export async function drainPendingAutomation(): Promise<{
       .eq("contact_id", row.id)
       .eq("direction", "inbound")
       .order("timestamp", { ascending: false })
+      .order("id", { ascending: false })
       .limit(1);
     const triggerId = lastInbound?.[0]?.id as string | undefined;
     if (!triggerId) {
