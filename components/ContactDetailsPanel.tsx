@@ -323,6 +323,30 @@ export function ContactDetailsPanel({
                     stage={contact.lsq_stage}
                   />
                 ) : null}
+                {(() => {
+                  const assignedLabel =
+                    (contact.lsq_owner_name ?? "").trim() ||
+                    (contact.assigned_to_email ?? "").trim();
+                  return (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset",
+                          assignedLabel
+                            ? "bg-indigo-50 text-indigo-700 ring-indigo-200"
+                            : "bg-muted text-muted-foreground ring-border",
+                        )}
+                        title={
+                          assignedLabel
+                            ? `Assigned to ${assignedLabel}`
+                            : "Not yet assigned"
+                        }
+                      >
+                        {assignedLabel ? `Assigned · ${assignedLabel}` : "Unassigned"}
+                      </span>
+                    </div>
+                  );
+                })()}
                 <InlineEmailEditor
                   email={lsq.lead?.email ?? null}
                   contactId={contact.id}

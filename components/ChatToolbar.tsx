@@ -98,12 +98,6 @@ export function ChatToolbar({ contact, currentUserId, windowOpen }: Props) {
 
   return (
     <div className="flex items-center gap-1.5">
-      {assigned && !mine ? (
-        <span className="hidden md:inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground">
-          Assigned · {assigneeName || contact.assigned_to_email || "agent"}
-        </span>
-      ) : null}
-
       <div className="hidden md:inline-flex">
         <AssignControl
           contact={contact}
