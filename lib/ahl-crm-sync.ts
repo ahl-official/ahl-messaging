@@ -69,17 +69,23 @@ export async function applyAhlCrmLeadToContacts(
 
   const admin = createServiceRoleClient();
 
-  const { ensureAhlMessagingContact } = await import("@/lib/ahl-messaging-contact");
-  const ensured = await ensureAhlMessagingContact({
-    mobile,
-    name: payload.clientName,
-    stage: payload.leadStatus,
-    ownerName: payload.assignedTo,
-    ownerEmail: payload.assignedToEmail,
-    prospectId: payload.leadUniqueId,
-    leadNumber: payload.leadUniqueId,
-    businessPhoneNumberId: bpid,
-  });
+  // Alchemane: only update existing WhatsApp contacts — never create empty
+  // 0-message contacts from sheet syncs/backfills (they flood the inbox).
+  // AHL: keep ensuring the AHL Messaging contact for Task 2 drips.
+  let ensured: { id: string } | null = null;
+  if (brand !== "alchemane") {
+    const { ensureAhlMessagingContact } = await import("@/lib/ahl-messaging-contact");
+    ensured = await ensureAhlMessagingContact({
+      mobile,
+      name: payload.clientName,
+      stage: payload.leadStatus,
+      ownerName: payload.assignedTo,
+      ownerEmail: payload.assignedToEmail,
+      prospectId: payload.leadUniqueId,
+      leadNumber: payload.leadUniqueId,
+      businessPhoneNumberId: bpid,
+    });
+  }
 
   // Alchemane: only touch that number's chats. AHL: keep legacy "any matching wa_id".
   let contactQuery = admin
