@@ -2586,11 +2586,17 @@ async function pushAiCollectedToAhlSheet(opts: {
     if (!city && skimmed.city) city = skimmed.city;
   }
 
-  // Never fall back to WhatsApp profile_name (often emojis / "." / social
-  // handles). When we have city or a forced push but no real name yet, send
-  // "N/A" instead of polluting CRM/sheets with a profile nickname.
+  // Fall back to WhatsApp profile_name ONLY when it looks like a real person
+  // name (no emojis / "." / long phrases). Otherwise send "N/A" when we have
+  // city or a forced push.
   if (!name) {
-    if (city || opts.force) name = "N/A";
+    const profile = String(contact.profile_name ?? "").trim();
+    const { isPlausiblePersonName } = await import("@/lib/intake-ai-extract");
+    if (profile && isPlausiblePersonName(profile)) {
+      name = profile;
+    } else if (city || opts.force) {
+      name = "N/A";
+    }
   }
   if (!name) {
     return;
