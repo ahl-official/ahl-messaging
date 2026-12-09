@@ -1505,7 +1505,7 @@ export function ChatWindow({
                 Max 3 enforced by the API; picker opens an inline
                 manage view so teammates never need Settings access. */}
             {!DEMO_MODE && contact ? (
-              <span className="inline-flex items-center gap-1 shrink min-w-0">
+              <span className="inline-flex items-center gap-1 shrink-0">
                 <LabelChips labelIds={contact.label_ids} size="sm" />
                 <LabelPicker
                   contactId={contact.id}
@@ -1520,16 +1520,16 @@ export function ChatWindow({
                     <button
                       type="button"
                       onClick={onClick}
-                      className={`inline-flex h-6 items-center gap-1 rounded-full border border-dashed px-2 text-[10px] font-semibold transition ${
+                      className={`inline-flex h-6 shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-dashed px-2 text-[10px] font-semibold transition ${
                         open
                           ? "border-primary/40 bg-primary/10 text-primary"
                           : "border-border text-muted-foreground hover:border-primary/30 hover:bg-primary/10 hover:text-primary"
                       }`}
                       title="Manage labels (max 3)"
                     >
-                      <Tag className="h-2.5 w-2.5" />
+                      <Tag className="h-2.5 w-2.5 shrink-0" />
                       {(contact.label_ids ?? []).length === 0
-                        ? "Add label"
+                        ? "Label"
                         : "Edit"}
                     </button>
                   )}
@@ -1674,7 +1674,7 @@ export function ChatWindow({
             }}
             disabled={flagging}
             className={cn(
-              "shrink-0 inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-50",
+              "shrink-0 inline-flex h-8 items-center gap-1.5 rounded-md border px-2 text-[12px] font-medium transition-colors disabled:opacity-50",
               flagged
                 ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
                 : "border-border bg-background text-muted-foreground hover:bg-secondary",
@@ -1689,7 +1689,7 @@ export function ChatWindow({
                 className={cn("h-3.5 w-3.5", flagged && "fill-amber-500")}
               />
             )}
-            <span className="hidden sm:inline">
+            <span className="hidden min-[1700px]:inline">
               {flagged ? "Flagged" : "Flag"}
             </span>
           </button>
