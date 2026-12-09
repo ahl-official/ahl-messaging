@@ -45,6 +45,7 @@ const TABS: Tab[] = [
   // (the page checks ?view=groups), just not surfaced in the nav.
   { href: "/settings/team",         key: "team",         label: "Team",         icon: Users },
   { href: "/settings/labels",       key: "labels",       label: "Labels",       icon: Tag,       minRole: "admin" },
+  { href: "/settings/properties",   key: "labels",       label: "Properties",   icon: SlidersHorizontal, minRole: "admin" },
   { href: "/settings/permissions",  key: "permissions",  label: "Permissions",  icon: KeyRound, minRole: "superadmin" },
   { href: "/settings/numbers",      key: "numbers",      label: "Numbers",      icon: Phone },
   { href: "/settings/capabilities", key: "capabilities", label: "Capabilities", icon: SlidersHorizontal, minRole: "admin" },

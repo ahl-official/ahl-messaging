@@ -13,13 +13,17 @@ import {
   PhoneMissed,
   PhoneOutgoing,
   Sparkles,
+  Ticket,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toBrowserMediaUrl } from "@/lib/media-url";
+import { CreateTicketModal } from "@/components/CreateTicketModal";
 
 export interface ChatCall {
   id: string;
   wa_call_id?: string | null;
+  contact_id?: string | null;
+  business_phone_number_id?: string | null;
   direction: "inbound" | "outbound";
   status: string | null;
   start_at: string;
@@ -35,18 +39,29 @@ function formatDuration(secs: number): string {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
-export function CallBubble({ call }: { call: ChatCall }) {
+export function CallBubble({
+  call,
+  contactId,
+  businessPhoneNumberId,
+}: {
+  call: ChatCall;
+  contactId?: string | null;
+  businessPhoneNumberId?: string | null;
+}) {
   const answered = (call.duration_seconds ?? 0) > 0;
   const inbound = call.direction === "inbound";
   const hasDetail =
     !!call.recording_url || !!call.transcript || !!call.ai_summary;
-  const [open, setOpen] = useState(false);
+  // Always show detail panel when content exists (Periskope call-card parity).
+  const [open, setOpen] = useState(hasDetail);
   const [summary, setSummary] = useState<string | null>(call.ai_summary ?? null);
   const [summarizing, setSummarizing] = useState(false);
+  const [ticketOpen, setTicketOpen] = useState(false);
 
   useEffect(() => {
     setSummary(call.ai_summary ?? null);
-  }, [call.id, call.ai_summary]);
+    if (hasDetail) setOpen(true);
+  }, [call.id, call.ai_summary, hasDetail]);
 
   // When expanded with transcript but no summary, fetch once.
   useEffect(() => {
@@ -89,6 +104,19 @@ export function CallBubble({ call }: { call: ChatCall }) {
     startDate && !Number.isNaN(startDate.getTime())
       ? startDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
       : "";
+
+  const resolvedContactId = contactId || call.contact_id || null;
+  const resolvedBpid =
+    businessPhoneNumberId || call.business_phone_number_id || null;
+  const ticketTitle = `${label}${time ? ` · ${time}` : ""}`;
+  const ticketDesc = [
+    summary ? `AI summary:\n${summary}` : null,
+    call.transcript
+      ? `Transcript:\n${call.transcript.slice(0, 1500)}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
   return (
     <div className="flex justify-center px-2">
@@ -193,9 +221,30 @@ export function CallBubble({ call }: { call: ChatCall }) {
                 </p>
               )}
             </div>
+            {resolvedContactId ? (
+              <button
+                type="button"
+                onClick={() => setTicketOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1.5 text-[11px] font-medium hover:bg-secondary/40"
+              >
+                <Ticket className="h-3 w-3" />
+                Create ticket from call
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
+
+      {ticketOpen && resolvedContactId ? (
+        <CreateTicketModal
+          onClose={() => setTicketOpen(false)}
+          onCreated={() => setTicketOpen(false)}
+          defaultContactId={resolvedContactId}
+          defaultBusinessPhoneNumberId={resolvedBpid}
+          defaultTitle={ticketTitle}
+          defaultDescription={ticketDesc}
+        />
+      ) : null}
     </div>
   );
 }

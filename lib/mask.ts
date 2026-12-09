@@ -12,19 +12,7 @@
  */
 export function maskPhone(value: string | null | undefined): string {
   if (!value) return "";
-  const raw = value.trim();
-  if (!raw) return "";
-
-  // Pull just the digits to figure out how to mask.
-  const digits = raw.replace(/\D/g, "");
-  if (digits.length < 4) return "•".repeat(raw.length || 4);
-
-  // Prefer keeping a leading +CC if present, else just last 2 digits.
-  const last = digits.slice(-2);
-  const plusMatch = raw.match(/^\+(\d{1,3})/);
-  const prefix = plusMatch ? `+${plusMatch[1]} ` : "";
-  const middleLen = Math.max(4, digits.length - (plusMatch ? plusMatch[1].length : 0) - 2);
-  return `${prefix}${"•".repeat(middleLen)} ${last}`;
+  return value.trim();
 }
 
 /**

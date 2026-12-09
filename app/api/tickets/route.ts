@@ -42,13 +42,16 @@ export async function GET(request: NextRequest) {
   const scope = sp.get("scope") === "all" ? "all" : "mine";
   const statusFilter = sp.get("status");
   const assignedTo = sp.get("assigned_to");
+  const contactId = sp.get("contact_id")?.trim() || null;
   const q = sp.get("q")?.trim();
   const board = sp.get("board") === "1";
   const page = Math.max(1, Number(sp.get("page") ?? "1"));
   const pageSize = board ? 200 : 50;
 
   const effectiveScope =
-    scope === "all" && isAtLeast(member.role, "admin") ? "all" : "mine";
+    contactId || (scope === "all" && isAtLeast(member.role, "admin"))
+      ? "all"
+      : "mine";
 
   const admin = createServiceRoleClient();
   let query = admin
@@ -60,7 +63,9 @@ export async function GET(request: NextRequest) {
     .order("updated_at", { ascending: false })
     .range((page - 1) * pageSize, page * pageSize - 1);
 
-  if (effectiveScope === "mine") {
+  if (contactId) {
+    query = query.eq("contact_id", contactId);
+  } else if (effectiveScope === "mine") {
     query = query.or(`assigned_to.eq.${member.id},created_by.eq.${member.id}`);
   }
   if (statusFilter && isTicketStatus(statusFilter)) {
@@ -251,6 +256,7 @@ export async function POST(request: NextRequest) {
   });
 
   // Auto-assign person/department when creator left assignee blank.
+  let ticketOut = created as DbTicket;
   if (!body.assigned_to) {
     try {
       const { applyTicketAutoAssign } = await import("@/lib/ticket-auto-assign");
@@ -270,9 +276,7 @@ export async function POST(request: NextRequest) {
         .select("*")
         .eq("id", created.id)
         .maybeSingle();
-      if (refreshed) {
-        return NextResponse.json({ ticket: refreshed }, { status: 201 });
-      }
+      if (refreshed) ticketOut = refreshed as DbTicket;
     } catch (e) {
       console.warn(
         "[tickets] auto-assign failed:",
@@ -281,5 +285,90 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ticket: created }, { status: 201 });
+  void (async () => {
+    try {
+      let contactName: string | null = null;
+      let contactWaId: string | null = null;
+      if (ticketOut.contact_id) {
+        const { data: c } = await admin
+          .from("contacts")
+          .select("name, profile_name, wa_id")
+          .eq("id", ticketOut.contact_id)
+          .maybeSingle();
+        contactName =
+          (c?.name as string | null) ||
+          (c?.profile_name as string | null) ||
+          null;
+        contactWaId = (c?.wa_id as string | null) ?? null;
+      }
+      const { dispatchTicketToIntegrations } = await import(
+        "@/lib/integrations/dispatch"
+      );
+      await dispatchTicketToIntegrations(
+        {
+          id: ticketOut.id,
+          title: ticketOut.title,
+          description: ticketOut.description,
+          status: ticketOut.status,
+          priority: ticketOut.priority,
+          contact_id: ticketOut.contact_id,
+          business_phone_number_id: ticketOut.business_phone_number_id,
+          created_at: ticketOut.created_at,
+          updated_at: ticketOut.updated_at,
+          resolved_at: ticketOut.resolved_at,
+          contact_name: contactName,
+          contact_wa_id: contactWaId,
+        },
+        "created",
+      );
+    } catch (e) {
+      console.warn(
+        "[tickets] integration dispatch failed:",
+        e instanceof Error ? e.message : e,
+      );
+    }
+  })();
+
+  // Optional WhatsApp auto-ack when ticket was opened from a customer message.
+  if (body.source_message_id && ticketOut.contact_id) {
+    void (async () => {
+      try {
+        const { getTicketSettings, formatTicketRef } = await import(
+          "@/lib/ticket-settings"
+        );
+        const settings = await getTicketSettings();
+        if (!settings.auto_ack_enabled || !settings.auto_ack_message.trim()) {
+          return;
+        }
+        const { data: contact } = await admin
+          .from("contacts")
+          .select("id, wa_id, business_phone_number_id, is_group")
+          .eq("id", ticketOut.contact_id as string)
+          .maybeSingle();
+        if (!contact?.wa_id || contact.is_group) return;
+        const ref = formatTicketRef(settings, ticketOut.id as string);
+        const text = settings.auto_ack_message.replace(/\{ref\}/gi, ref);
+        const bpid =
+          (contact.business_phone_number_id as string | null) ??
+          (ticketOut.business_phone_number_id as string | null) ??
+          undefined;
+        const { sendTextMessage } = await import("@/lib/whatsapp");
+        const to = String(contact.wa_id).replace(/\D/g, "");
+        await sendTextMessage(to, text, bpid);
+        await admin.from("ticket_comments").insert({
+          ticket_id: ticketOut.id,
+          member_id: member.id,
+          body: `Auto-ack sent (${ref})`,
+          kind: "note",
+        });
+      } catch (e) {
+        console.warn(
+          "[tickets] auto-ack failed:",
+          e instanceof Error ? e.message : e,
+        );
+      }
+    })();
+  }
+
+  return NextResponse.json({ ticket: ticketOut }, { status: 201 });
 }

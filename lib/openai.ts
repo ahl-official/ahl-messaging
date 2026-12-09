@@ -32,11 +32,57 @@ export interface ChatCompletionResponse {
 }
 
 interface OpenAIChatResponse {
-  choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+  choices?: Array<{
+    message?: {
+      content?: string | null;
+      tool_calls?: Array<{
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }>;
+    };
+    finish_reason?: string;
+  }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
   model?: string;
   error?: { message?: string; type?: string; code?: string };
 }
+
+export type ToolChatMessage =
+  | ChatMessage
+  | {
+      role: "assistant";
+      content: string | null;
+      tool_calls?: Array<{
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }>;
+    }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+export type ChatToolDef = {
+  type: "function";
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+};
+
+export type ChatCompletionToolResponse = {
+  content: string | null;
+  toolCalls: Array<{
+    id: string;
+    name: string;
+    arguments: string;
+  }>;
+  finishReason: string | null;
+  promptTokens: number;
+  completionTokens: number;
+  model: string;
+  durationMs: number;
+};
 
 async function resolveChatApiConfig(): Promise<{
   apiKey: string;
@@ -151,6 +197,94 @@ export async function chatCompletion(opts: {
 
   return {
     text,
+    promptTokens: json.usage?.prompt_tokens ?? 0,
+    completionTokens: json.usage?.completion_tokens ?? 0,
+    model: json.model ?? opts.model,
+    durationMs: Date.now() - startedAt,
+  };
+}
+
+/** Tool-calling chat completion (Copilot / Agent Mode). */
+export async function chatCompletionWithTools(opts: {
+  messages: ToolChatMessage[];
+  tools: ChatToolDef[];
+  model: string;
+  temperature?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+  toolChoice?: "auto" | "none";
+}): Promise<ChatCompletionToolResponse> {
+  const { apiKey, baseUrl, extraHeaders, isOpenRouter } = await resolveChatApiConfig();
+
+  let finalModel = opts.model;
+  if (isOpenRouter && !finalModel.includes("/")) {
+    finalModel = `openai/${finalModel}`;
+  }
+
+  const startedAt = Date.now();
+  const body: Record<string, unknown> = {
+    model: finalModel,
+    messages: opts.messages,
+    temperature: opts.temperature ?? 0.2,
+    max_tokens: opts.maxTokens ?? 1200,
+  };
+  if (opts.tools.length > 0) {
+    body.tools = opts.tools;
+    body.tool_choice = opts.toolChoice ?? "auto";
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+    Connection: "close",
+    ...extraHeaders,
+  };
+
+  let res: Response | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(
+      () => controller.abort(),
+      opts.timeoutMs ?? 45_000,
+    );
+    try {
+      res = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      break;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      if (attempt === 0 && isConnReset(err)) {
+        await new Promise((r) => setTimeout(r, 2_000));
+        continue;
+      }
+      throw err;
+    }
+  }
+  if (!res) throw new Error("OpenAI fetch failed with no response");
+
+  const json = (await res.json()) as OpenAIChatResponse;
+  if (!res.ok || json.error) {
+    throw new Error(
+      json.error?.message || `OpenAI API ${res.status} ${res.statusText}`,
+    );
+  }
+
+  const msg = json.choices?.[0]?.message;
+  const toolCalls = (msg?.tool_calls ?? []).map((t) => ({
+    id: t.id,
+    name: t.function.name,
+    arguments: t.function.arguments,
+  }));
+
+  return {
+    content: msg?.content?.trim() || null,
+    toolCalls,
+    finishReason: json.choices?.[0]?.finish_reason ?? null,
     promptTokens: json.usage?.prompt_tokens ?? 0,
     completionTokens: json.usage?.completion_tokens ?? 0,
     model: json.model ?? opts.model,

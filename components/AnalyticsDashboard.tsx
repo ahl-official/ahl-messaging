@@ -89,6 +89,11 @@ interface Overview {
       avg_resolution_minutes: number | null;
     }>;
   };
+  group_queues?: {
+    groups_total: number;
+    group_unreplied: number;
+    group_flagged: number;
+  };
 }
 
 interface NumberOption {
@@ -247,11 +252,68 @@ export function AnalyticsDashboard() {
                 className="grid gap-6 lg:grid-cols-2"
                 variants={revealItem}
               >
-                <TicketsAnalyticsCard tickets={data.tickets} />
+                <TicketsAnalyticsCard
+                  tickets={
+                    data.tickets ?? {
+                      created_in_range: 0,
+                      open_now: 0,
+                      unassigned_open_now: 0,
+                      resolved_in_range: 0,
+                    }
+                  }
+                />
                 <ComplaintResolutionCard
-                  complaint={data.complaint_resolution}
+                  complaint={
+                    data.complaint_resolution ?? {
+                      created_in_range: 0,
+                      resolved_in_range: 0,
+                      resolution_rate: null,
+                      avg_resolution_minutes: null,
+                      by_category: [
+                        {
+                          category: "Complaint",
+                          created: 0,
+                          resolved: 0,
+                          avg_resolution_minutes: null,
+                        },
+                        {
+                          category: "Service request",
+                          created: 0,
+                          resolved: 0,
+                          avg_resolution_minutes: null,
+                        },
+                      ],
+                    }
+                  }
                 />
               </motion.div>
+
+              {data.group_queues ? (
+                <motion.div variants={revealItem}>
+                  <section className="rounded-2xl border bg-card p-4 shadow-sm">
+                    <header className="mb-3">
+                      <h3 className="text-sm font-semibold">Group queues</h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        Operational groups · unanswered + important
+                      </p>
+                    </header>
+                    <div className="grid grid-cols-3 gap-3">
+                      <MiniStat
+                        label="Groups"
+                        value={NUM(data.group_queues.groups_total)}
+                      />
+                      <MiniStat
+                        label="Group unanswered"
+                        value={NUM(data.group_queues.group_unreplied)}
+                      />
+                      <MiniStat
+                        label="Group important"
+                        value={NUM(data.group_queues.group_flagged)}
+                      />
+                    </div>
+                  </section>
+                </motion.div>
+              ) : null}
 
               <motion.div
                 className="grid gap-6 lg:grid-cols-3"
@@ -418,6 +480,8 @@ function KpiStrip({ kpis }: { kpis: Overview["kpis"] }) {
       value: NUM(kpis.unreplied_now ?? 0),
       icon: MessageCircleWarning,
       accent: "rose" as const,
+      href: "/dashboard",
+      hint: "1:1 chats waiting on a reply — open Inbox → Unreplied",
     },
     {
       label: "Avg response",
@@ -459,11 +523,15 @@ function KpiCard({
   value,
   icon: Icon,
   accent,
+  href,
+  hint,
 }: {
   label: string;
   value: string;
   icon: React.ComponentType<{ className?: string }>;
   accent: "emerald" | "sky" | "violet" | "amber" | "teal" | "rose";
+  href?: string;
+  hint?: string;
 }) {
   const palette: Record<typeof accent, string> = {
     emerald: "bg-primary/10 text-primary ring-primary/25",
@@ -473,8 +541,8 @@ function KpiCard({
     teal: "bg-teal-50 text-teal-700 ring-teal-200",
     rose: "bg-rose-50 text-rose-700 ring-rose-200",
   };
-  return (
-    <div className="rounded-2xl border bg-card p-3 shadow-sm">
+  const inner = (
+    <div className="rounded-2xl border bg-card p-3 shadow-sm transition hover:border-primary/30">
       <div className="flex items-center gap-2">
         <span
           className={cn(
@@ -491,8 +559,21 @@ function KpiCard({
       <div className="mt-2 text-2xl font-bold tracking-tight tabular-nums">
         {value}
       </div>
+      {hint ? (
+        <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
+  if (href) {
+    return (
+      <a href={href} className="block focus:outline-none">
+        {inner}
+      </a>
+    );
+  }
+  return inner;
 }
 
 // =================================================================== //

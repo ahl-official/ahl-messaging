@@ -112,6 +112,22 @@ export async function GET(request: NextRequest) {
   if (flaggedParam) {
     query = query.eq("is_flagged", true);
   }
+
+  // Hide snoozed chats from the default inbox (still visible when
+  // ?include_snoozed=1 or when viewing Flagged / Mine / search).
+  const includeSnoozed =
+    request.nextUrl.searchParams.get("include_snoozed") === "1";
+  if (
+    !includeSnoozed &&
+    !flaggedParam &&
+    !mineParam &&
+    !myLeaksParam &&
+    !unassignedParam
+  ) {
+    query = query.or(
+      `snoozed_until.is.null,snoozed_until.lte.${new Date().toISOString()}`,
+    );
+  }
   // "Unassigned" = available to be picked up. A lead is available when it
   // has no dashboard assignee AND either no LSQ owner OR its owner is a
   // "monitor" user (who only watches, doesn't work leads). Leads owned by

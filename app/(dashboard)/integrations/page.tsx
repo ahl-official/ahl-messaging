@@ -1,20 +1,16 @@
-import { Puzzle } from "lucide-react";
-import { ComingSoonPage } from "@/components/ComingSoonPage";
+import { redirect } from "next/navigation";
+import { getCurrentMember } from "@/lib/team";
+import { isAtLeast } from "@/lib/team-types";
+import { DEMO_MODE } from "@/lib/demo";
+import { IntegrationsView } from "@/components/IntegrationsView";
 
-export default function IntegrationsPage() {
-  return (
-    <ComingSoonPage
-      icon={Puzzle}
-      title="Integrations"
-      description="Connect QHT Messaging to the tools your team already uses — Google Calendar for appointments, n8n for workflows, Zapier for everything else."
-      status="planned"
-      features={[
-        "Google Calendar — push appointments + reminders",
-        "n8n — outgoing webhooks on events",
-        "Zapier — trigger Zaps on inbound messages",
-        "Sheets / CRM sync for contact records",
-        "API tokens for in-house tools",
-      ]}
-    />
-  );
+export const dynamic = "force-dynamic";
+
+export default async function IntegrationsPage() {
+  if (!DEMO_MODE) {
+    const member = await getCurrentMember();
+    if (!member) redirect("/login");
+    if (!isAtLeast(member.role, "admin")) redirect("/dashboard");
+  }
+  return <IntegrationsView />;
 }

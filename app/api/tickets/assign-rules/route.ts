@@ -43,6 +43,7 @@ export async function PUT(request: NextRequest) {
   const rulesIn = Array.isArray(body.rules) ? body.rules : [];
   const cleaned: TicketAssignRulesConfig = {
     enabled: body.enabled !== false,
+    prefer_rule_over_owner: body.prefer_rule_over_owner === true,
     instructions:
       typeof body.instructions === "string"
         ? body.instructions.slice(0, 4000)

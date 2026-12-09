@@ -36,12 +36,14 @@ export async function PATCH(
     status?: string;
     lsq_stage?: string | null;
     is_flagged?: boolean;
+    snoozed_until?: string | null;
   };
   try {
     body = (await request.json()) as {
       status?: string;
       lsq_stage?: string | null;
       is_flagged?: boolean;
+      snoozed_until?: string | null;
     };
   } catch {
     return NextResponse.json({ error: "Bad JSON" }, { status: 400 });
@@ -83,6 +85,21 @@ export async function PATCH(
     updates.flagged_at = body.is_flagged ? new Date().toISOString() : null;
   }
 
+  if (body.snoozed_until !== undefined) {
+    if (body.snoozed_until === null || body.snoozed_until === "") {
+      updates.snoozed_until = null;
+    } else {
+      const d = new Date(String(body.snoozed_until));
+      if (Number.isNaN(d.getTime())) {
+        return NextResponse.json(
+          { error: "snoozed_until must be an ISO timestamp or null" },
+          { status: 400 },
+        );
+      }
+      updates.snoozed_until = d.toISOString();
+    }
+  }
+
   if (Object.keys(updates).length === 0) {
     return NextResponse.json({ error: "No valid fields to update" }, { status: 400 });
   }
@@ -92,7 +109,7 @@ export async function PATCH(
     .from("contacts")
     .update(updates)
     .eq("id", id)
-    .select("id, status, lsq_stage, is_flagged, flagged_at")
+    .select("id, status, lsq_stage, is_flagged, flagged_at, snoozed_until")
     .maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   if (!data) return NextResponse.json({ error: "Contact not found" }, { status: 404 });
@@ -102,6 +119,7 @@ export async function PATCH(
     lsq_stage: data.lsq_stage,
     is_flagged: data.is_flagged,
     flagged_at: data.flagged_at,
+    snoozed_until: data.snoozed_until,
   });
 }
 

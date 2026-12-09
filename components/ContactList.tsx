@@ -16,7 +16,9 @@ import {
   Loader2,
   Search,
   Settings2,
+  SquareCheck,
   Tag,
+  X,
 } from "lucide-react";
 import { LeadTableView } from "@/components/LeadTableView";
 import { createBrowserClient } from "@/lib/supabase/client";
@@ -91,6 +93,8 @@ function isContactWindowClosed(
 // and for the gear-menu visibility toggles. Order here = order on screen.
 const ALL_CHIP_KEYS = [
   "Groups",
+  "GroupQueue",
+  "GroupImportant",
   "All",
   "Open",
   "Closed",
@@ -110,6 +114,8 @@ const CHIP_LABEL: Record<string, string> = {
   Open: "Active",
   OldFirst: "Old → New",
   MyLeaks: "My leaks",
+  GroupQueue: "Group unanswered",
+  GroupImportant: "Group important",
 };
 
 interface Props {
@@ -435,10 +441,14 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
     setFlaggedContacts([]);
     (async () => {
       const all: Contact[] = [];
+      const groupsQs = groupsView ? "&groups=1" : "";
       for (let off = 0; off < 40000; off += 200) {
-        const res = await fetch(`/api/contacts?flagged=1&offset=${off}`, {
-          cache: "no-store",
-        });
+        const res = await fetch(
+          `/api/contacts?flagged=1${groupsQs}&offset=${off}`,
+          {
+            cache: "no-store",
+          },
+        );
         if (!res.ok) break;
         const json = (await res.json()) as {
           contacts?: Contact[];
@@ -455,7 +465,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
     return () => {
       cancelled = true;
     };
-  }, [flaggedOnly]);
+  }, [flaggedOnly, groupsView]);
 
   // Pull the full "Unreplied" set (last message inbound, any window) from the
   // server when the chip is on — walks pages like the stage fetch above so
@@ -742,6 +752,9 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
   // AND-semantics label filter: contact must carry every selected label
   // to stay in the list. Empty set = no filter.
   const [selectedLabelIds, setSelectedLabelIds] = useState<Set<string>>(() => new Set());
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkIds, setBulkIds] = useState<Set<string>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   const labels = useLabels();
   // Workspace-level "show/hide this number" state. /api/contacts already
   // filters by is_active server-side, but realtime inserts bypass that —
@@ -1475,8 +1488,53 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
           <Chip
             label="Groups"
             count={groupCount}
-            active={groupsView}
-            onClick={wrap(() => setGroupsView((v) => !v))}
+            active={groupsView && !unrepliedOnly && !flaggedOnly}
+            onClick={wrap(() => {
+              setGroupsView((v) => !v);
+              setUnrepliedOnly(false);
+              setFlaggedOnly(false);
+              setOldestFirst(false);
+            })}
+          />
+        );
+      case "GroupQueue":
+        return (
+          <Chip
+            label="Group unanswered"
+            count={
+              groupsView && unrepliedOnly && unrepliedContacts
+                ? unrepliedContacts.length
+                : undefined
+            }
+            active={groupsView && unrepliedOnly}
+            onClick={wrap(() => {
+              const next = !(groupsView && unrepliedOnly);
+              setGroupsView(next);
+              setUnrepliedOnly(next);
+              setFlaggedOnly(false);
+              setOldestFirst(next);
+            })}
+            highlight
+          />
+        );
+      case "GroupImportant":
+        return (
+          <Chip
+            label="Group important"
+            count={
+              groupsView && flaggedOnly && flaggedContacts
+                ? flaggedContacts.filter((c) => c.is_group).length
+                : undefined
+            }
+            active={groupsView && flaggedOnly}
+            onClick={wrap(() => {
+              const next = !(groupsView && flaggedOnly);
+              setGroupsView(next);
+              setFlaggedOnly(next);
+              setUnrepliedOnly(false);
+              setOldestFirst(false);
+            })}
+            highlight
           />
         );
       case "All":
@@ -1689,6 +1747,25 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
               <span className="text-base leading-none">×</span>
             </button>
           ) : null}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              setBulkMode((v) => {
+                if (v) setBulkIds(new Set());
+                return !v;
+              });
+            }}
+            className={cn(
+              "ml-1 text-muted-foreground hover:text-primary",
+              bulkMode && "text-primary",
+            )}
+            title={bulkMode ? "Exit bulk select" : "Bulk select chats"}
+            aria-label="Bulk select"
+            aria-pressed={bulkMode}
+          >
+            <SquareCheck className="h-4 w-4" />
+          </button>
           {/* CRM-style lead table (Manage Leads) — opens a full-screen grid. */}
           <button
             type="button"
@@ -2144,6 +2221,7 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
                 !isContactWindowClosed(c, now) &&
                 !!c.last_message_at &&
                 Date.now() - new Date(c.last_message_at).getTime() > 10 * 60 * 1000;
+              const bulkChecked = bulkIds.has(c.id);
               return (
                 <motion.li
                   key={c.id}
@@ -2155,14 +2233,39 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
                 >
                   <button
                     type="button"
-                    onClick={() => onSelect(c)}
+                    onClick={() => {
+                      if (bulkMode) {
+                        setBulkIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(c.id)) next.delete(c.id);
+                          else next.add(c.id);
+                          return next;
+                        });
+                        return;
+                      }
+                      onSelect(c);
+                    }}
                     className={cn(
                       "relative flex w-full items-start gap-3 px-4 py-3.5 text-left transition md:gap-2.5 md:px-3 md:py-3",
                       active ? "contact-active" : "hover:bg-secondary/60",
                       isClosed && !active && "opacity-70",
                       staleUnreplied && !active && "stale-unreplied",
+                      bulkChecked && "bg-primary/5",
                     )}
                   >
+                    {bulkMode ? (
+                      <span
+                        className={cn(
+                          "mt-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border",
+                          bulkChecked
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-muted-foreground/40",
+                        )}
+                        aria-hidden
+                      >
+                        {bulkChecked ? <Check className="h-3 w-3" /> : null}
+                      </span>
+                    ) : null}
                     <div className="relative shrink-0">
                       {/* Manually fork on avatar_url so the initials
                           render instantly after a "Remove photo" or
@@ -2419,6 +2522,97 @@ export function ContactList({ initialContacts, selectedId, onSelect, currentUser
             </AnimatePresence>
           </ul>
         )}
+
+        {bulkMode && bulkIds.size > 0 ? (
+          <div className="sticky bottom-0 z-20 flex flex-wrap items-center gap-2 border-t bg-card/95 px-3 py-2 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur">
+            <span className="text-xs font-semibold tabular-nums">
+              {bulkIds.size} selected
+            </span>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              className="rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-secondary disabled:opacity-50"
+              onClick={async () => {
+                setBulkBusy(true);
+                try {
+                  await fetch("/api/contacts/bulk", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      contact_ids: [...bulkIds],
+                      action: "flag",
+                      is_flagged: true,
+                    }),
+                  });
+                  setBulkIds(new Set());
+                } finally {
+                  setBulkBusy(false);
+                }
+              }}
+            >
+              Flag
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              className="rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-secondary disabled:opacity-50"
+              onClick={async () => {
+                setBulkBusy(true);
+                try {
+                  await fetch("/api/contacts/bulk", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      contact_ids: [...bulkIds],
+                      action: "status",
+                      status: "closed",
+                    }),
+                  });
+                  setBulkIds(new Set());
+                } finally {
+                  setBulkBusy(false);
+                }
+              }}
+            >
+              Archive / close
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              className="rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-secondary disabled:opacity-50"
+              onClick={async () => {
+                setBulkBusy(true);
+                try {
+                  await fetch("/api/contacts/bulk", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      contact_ids: [...bulkIds],
+                      action: "status",
+                      status: "open",
+                    }),
+                  });
+                  setBulkIds(new Set());
+                } finally {
+                  setBulkBusy(false);
+                }
+              }}
+            >
+              Reopen
+            </button>
+            <button
+              type="button"
+              className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                setBulkIds(new Set());
+                setBulkMode(false);
+              }}
+            >
+              <X className="h-3 w-3" />
+              Cancel
+            </button>
+          </div>
+        ) : null}
 
         {/* Infinite-scroll footer — pulls the next page as the operator
             nears the bottom. */}

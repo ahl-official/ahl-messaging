@@ -22,11 +22,13 @@ import {
   Hash,
   Inbox,
   CheckSquare,
+  Flag,
   MessageCircle,
   MessageCircleWarning,
   Phone,
   RefreshCcw,
   Sparkles,
+  Ticket,
   UserPlus,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -166,15 +168,36 @@ export function HomeView({
             </button>
           </div>
 
-          {/* Daily brief lite — compact so the page body keeps scroll room. */}
+          {/* Daily brief lite — Open / Unanswered / Flagged / tickets / tasks */}
           {brief ? (
-            <div className="mt-3 grid grid-cols-3 gap-2">
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
               <BriefPill
                 href="/dashboard"
                 icon={MessageCircleWarning}
                 label="My unreplied"
                 count={brief.myUnreplied}
                 hint="Waiting on your reply"
+              />
+              <BriefPill
+                href="/dashboard"
+                icon={Flag}
+                label="My flagged"
+                count={brief.myFlagged}
+                hint="Important chats on you"
+              />
+              <BriefPill
+                href="/tickets"
+                icon={Ticket}
+                label="My tickets"
+                count={brief.myOpenTickets}
+                hint="Open / waiting on you"
+              />
+              <BriefPill
+                href="/tickets"
+                icon={AlertCircle}
+                label="Unassigned tickets"
+                count={brief.unassignedTickets}
+                hint="Need an owner"
               />
               <BriefPill
                 href="/tasks"

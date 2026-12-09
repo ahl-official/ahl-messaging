@@ -19,6 +19,7 @@ import {
 } from "@/lib/ticket-types";
 import { CreateTicketModal } from "@/components/CreateTicketModal";
 import { TicketAssignRulesPanel } from "@/components/TicketAssignRulesPanel";
+import { TicketSettingsPanel } from "@/components/TicketSettingsPanel";
 
 interface MemberLite {
   id: string;
@@ -180,6 +181,7 @@ export function TicketsView({
       ) : null}
 
       {canSeeAll ? <TicketAssignRulesPanel /> : null}
+      {canSeeAll ? <TicketSettingsPanel /> : null}
 
       <div className="min-h-0 flex-1 overflow-x-auto p-4">
         {loading && tickets.length === 0 ? (

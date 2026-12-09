@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  Bot,
   CalendarCheck,
   FileText,
   Flag,
@@ -22,6 +23,12 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
+import {
+  COPILOT_TOOL_META,
+  DEFAULT_COPILOT_SYSTEM_PROMPT,
+  DEFAULT_COPILOT_TOOLS,
+  type CopilotToolsConfig,
+} from "@/lib/copilot/settings-shared";
 import { SettingsPageHeader } from "@/components/settings/SettingsPageHeader";
 import { cn } from "@/lib/utils";
 
@@ -96,7 +103,7 @@ export function AiSettingsView() {
   // Sub-tab — one AI area at a time (like Settings → Team's Members /
   // Groups / Login activity strip). Future AI areas: add a SUB_TABS row.
   const [tab, setTab] = useState<
-    "summary" | "reply" | "package" | "booking" | "flagging"
+    "summary" | "reply" | "package" | "booking" | "flagging" | "copilot"
   >("summary");
   const SUB_TABS = [
     { key: "summary" as const, label: "Chat summary", icon: FileText },
@@ -104,6 +111,7 @@ export function AiSettingsView() {
     { key: "package" as const, label: "Package Shared", icon: Package },
     { key: "booking" as const, label: "Booking confirm", icon: CalendarCheck },
     { key: "flagging" as const, label: "Flagging", icon: Flag },
+    { key: "copilot" as const, label: "Copilot", icon: Bot },
   ];
 
   return (
@@ -144,6 +152,8 @@ export function AiSettingsView() {
       <div className="mx-auto max-w-5xl px-6 py-6">
         {tab === "flagging" ? (
           <FlaggingSettingsCard />
+        ) : tab === "copilot" ? (
+          <CopilotSettingsCard />
         ) : loading ? (
           <div className="grid h-40 place-items-center text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-2">
@@ -837,3 +847,153 @@ function BookingTemplateCard({
     </div>
   );
 }
+
+// Copilot / Agent Mode - tool toggles + system prompt
+
+function CopilotSettingsCard() {
+  const [tools, setTools] = useState<CopilotToolsConfig | null>(null);
+  const [prompt, setPrompt] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch("/api/settings/copilot", { cache: "no-store" });
+        const j = (await res.json()) as {
+          tools?: CopilotToolsConfig;
+          prompt?: string;
+          error?: string;
+        };
+        if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+        if (cancelled) return;
+        setTools(j.tools ?? { ...DEFAULT_COPILOT_TOOLS });
+        setPrompt(j.prompt ?? DEFAULT_COPILOT_SYSTEM_PROMPT);
+      } catch (e) {
+        if (!cancelled)
+          setError(e instanceof Error ? e.message : "Failed to load");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function save() {
+    if (!tools) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/settings/copilot", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tools, prompt }),
+      });
+      const j = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      setSavedAt(new Date().toLocaleTimeString());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="grid h-40 place-items-center text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading Copilot...
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <section className="rounded-2xl border bg-card p-4 shadow-sm space-y-3">
+        <div>
+          <h3 className="text-sm font-semibold">Agent tools</h3>
+          <p className="text-xs text-muted-foreground">
+            Toggle what Ask AI / Copilot is allowed to do. Write tools change
+            live data (assign, ticket, note, flag).
+          </p>
+        </div>
+        <ul className="divide-y rounded-xl border">
+          {COPILOT_TOOL_META.map((t) => (
+            <li
+              key={t.key}
+              className="flex items-start justify-between gap-3 px-3 py-2.5"
+            >
+              <div className="min-w-0">
+                <div className="text-sm font-medium">
+                  {t.label}{" "}
+                  <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                    {t.kind}
+                  </span>
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  {t.description}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(tools?.[t.key])}
+                onChange={(e) =>
+                  setTools((prev) =>
+                    prev ? { ...prev, [t.key]: e.target.checked } : prev,
+                  )
+                }
+                className="mt-1"
+              />
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="rounded-2xl border bg-card p-4 shadow-sm space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">System prompt</h3>
+          <button
+            type="button"
+            onClick={() => setPrompt(DEFAULT_COPILOT_SYSTEM_PROMPT)}
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <RotateCcw className="h-3 w-3" /> Default
+          </button>
+        </div>
+        <textarea
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          rows={10}
+          className="w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+        />
+      </section>
+
+      <div className="flex items-center justify-end gap-3">
+        {error ? (
+          <span className="text-xs text-rose-600">{error}</span>
+        ) : savedAt ? (
+          <span className="text-xs text-primary">Saved {savedAt}</span>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={saving || !tools}
+          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white hover:bg-primary/90 disabled:opacity-50"
+        >
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+          Save Copilot
+        </button>
+      </div>
+    </div>
+  );
+}
+

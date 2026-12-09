@@ -96,7 +96,7 @@ export async function GET(req: Request) {
   const WEBHOOK_URL =
     "https://n8n.hairscalptradingco.com/webhook/alchemane-whatsapp-sheet";
 
-  // Wider horizontal spacing so the canvas stays readable.
+  // Wider horizontal spacing so video + subtype columns never overlap.
   const X = {
     start: 80,
     name: 480,
@@ -104,14 +104,25 @@ export async function GET(req: Request) {
     cityOther: 920,
     afterCityWh: 1360,
     interest: 1840,
-    subtype: 2440,
-    lastWh: 3000,
-    thanks: 3560,
-    help: 4120,
-    type: 4680,
-    voice: 4680,
-    allSet: 4680,
+    video: 2400,
+    subtype: 3000,
+    lastWh: 3600,
+    thanks: 4200,
+    help: 4800,
+    type: 5400,
+    voice: 5400,
+    allSet: 5400,
   };
+
+  // Permanent + Toppers only (no Clip-in video). Env overrides win.
+  const YT = {
+    permanent: process.env.ALC_YT_PERMANENT || "https://youtu.be/t_5-MaQHVDI",
+    clipin: null as string | null,
+    toppers:
+      process.env.ALC_YT_TOPPERS || "https://youtube.com/shorts/FjKc7Qid79o",
+  };
+  const videoMessage = (url: string) =>
+    `Awesome! Before we proceed, take a quick look at this short video:\n\n🎬 *Watch Video:* ${url}\n\n(This will give you a clear view of our technique and results!)`;
 
   // ── 1) Start webhook (phone + UTM) ───────────────────────────────────
   const webhookFirst = addNode("webhook", { url: WEBHOOK_URL }, X.start, 200);
@@ -191,6 +202,7 @@ export async function GET(req: Request) {
     {
       label: "Permanent Extensions",
       y: 40,
+      videoUrl: YT.permanent as string | null,
       prompt:
         "Which permanent style are you curious about? (We’ll refine this with you on the call.)",
       choices: [
@@ -203,25 +215,29 @@ export async function GET(req: Request) {
     },
     {
       label: "Clip-in Hair Extensions",
-      y: 220,
+      y: 260,
+      videoUrl: null as string | null,
       prompt: "Which clip-in option are you looking for?",
       choices: ["Full Head", "Fringes", "Silk Hair Toppers", "U-Shape Clip-in"],
     },
     {
       label: "Fringes & Toppers",
-      y: 400,
+      y: 480,
+      videoUrl: YT.toppers as string | null,
       prompt: "Which fringes or toppers option feels right?",
       choices: ["Silk Toppers", "Front Fringes", "U-Shape Toppers"],
     },
     {
       label: "Extensions Servicing",
-      y: 580,
+      y: 700,
+      videoUrl: null as string | null,
       prompt: "What kind of servicing do you need?",
       choices: ["Re-taping", "Re-bonding", "Washing Deep Conditioning"],
     },
     {
       label: "Not Sure, Need Help!",
-      y: 760,
+      y: 920,
+      videoUrl: null as string | null,
       prompt: null as string | null,
       choices: [] as string[],
     },
@@ -235,7 +251,7 @@ export async function GET(req: Request) {
     "message_text",
     {
       text:
-        "Thank you, {{user_name}}. We have received your request.\n\nTo help our expert prepare for the call, please send clear photos of your hair (front / top / back if possible). We keep them confidential.\n\nOne of our Alchemane experts will call you shortly to help you choose the right hair extensions.",
+        "Thank you, {{user_name}}. We have received your request.\n\nTo help our expert prepare for the call, please send clear photos of your hair (front / top / back if possible). We keep them confidential.\n\nOne of our executives will get back to you during working hours — *11:00 AM to 8:00 PM*.\n\nOne of our Alchemane experts will help you choose the right hair extensions.",
     },
     X.thanks,
     320,
@@ -310,6 +326,20 @@ export async function GET(req: Request) {
       continue;
     }
 
+    let intoSubtype = askInterest;
+    let intoSubtypeLabel: string | null = opt.label;
+    if (opt.videoUrl) {
+      const sendVideo = addNode(
+        "message_text",
+        { text: videoMessage(opt.videoUrl) },
+        X.video,
+        opt.y,
+      );
+      makeEdge(askInterest, opt.label, sendVideo);
+      intoSubtype = sendVideo;
+      intoSubtypeLabel = null;
+    }
+
     const askSubtype = addNode(
       "ask_list",
       {
@@ -320,7 +350,7 @@ export async function GET(req: Request) {
       X.subtype,
       opt.y,
     );
-    makeEdge(askInterest, opt.label, askSubtype);
+    makeEdge(intoSubtype, intoSubtypeLabel, askSubtype);
     for (const choice of opt.choices) {
       makeEdge(askSubtype, choice, webhookLast);
     }

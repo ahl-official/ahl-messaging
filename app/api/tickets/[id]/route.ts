@@ -206,5 +206,50 @@ export async function PATCH(
     }
   }
 
+  void (async () => {
+    try {
+      let contactName: string | null = null;
+      let contactWaId: string | null = null;
+      if (updated.contact_id) {
+        const { data: c } = await admin
+          .from("contacts")
+          .select("name, profile_name, wa_id")
+          .eq("id", updated.contact_id)
+          .maybeSingle();
+        contactName =
+          (c?.name as string | null) ||
+          (c?.profile_name as string | null) ||
+          null;
+        contactWaId = (c?.wa_id as string | null) ?? null;
+      }
+      const { dispatchTicketToIntegrations } = await import(
+        "@/lib/integrations/dispatch"
+      );
+      await dispatchTicketToIntegrations(
+        {
+          id: updated.id as string,
+          title: updated.title as string,
+          description: (updated.description as string | null) ?? null,
+          status: updated.status as string,
+          priority: updated.priority as string,
+          contact_id: (updated.contact_id as string | null) ?? null,
+          business_phone_number_id:
+            (updated.business_phone_number_id as string | null) ?? null,
+          created_at: updated.created_at as string,
+          updated_at: updated.updated_at as string,
+          resolved_at: (updated.resolved_at as string | null) ?? null,
+          contact_name: contactName,
+          contact_wa_id: contactWaId,
+        },
+        "updated",
+      );
+    } catch (e) {
+      console.warn(
+        "[tickets] integration dispatch failed:",
+        e instanceof Error ? e.message : e,
+      );
+    }
+  })();
+
   return NextResponse.json({ ticket: updated });
 }

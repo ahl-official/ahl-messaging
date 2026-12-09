@@ -387,6 +387,9 @@ export interface HomeBrief {
   myUnreplied: number;
   tasksDueToday: number;
   windowsClosingSoon: number;
+  myFlagged: number;
+  myOpenTickets: number;
+  unassignedTickets: number;
 }
 
 export async function getHomeBrief(opts: {
@@ -403,6 +406,15 @@ export async function getHomeBrief(opts: {
   const end = new Date();
   end.setHours(23, 59, 59, 999);
 
+  const empty: HomeBrief = {
+    myUnreplied: 0,
+    tasksDueToday: 0,
+    windowsClosingSoon: opts.windowsClosingSoon,
+    myFlagged: 0,
+    myOpenTickets: 0,
+    unassignedTickets: 0,
+  };
+
   let unrepliedQ = supabase
     .from("contacts")
     .select("id", { count: "exact", head: true })
@@ -412,15 +424,17 @@ export async function getHomeBrief(opts: {
   unrepliedQ = unrepliedQ.or(
     `assigned_to.eq.${opts.userId},lsq_owner_email.eq.${email}`,
   );
+
+  let flaggedQ = supabase
+    .from("contacts")
+    .select("id", { count: "exact", head: true })
+    .eq("is_flagged", true)
+    .or(`assigned_to.eq.${opts.userId},lsq_owner_email.eq.${email}`);
+
   if (opts.allowedBpids !== null) {
-    if (opts.allowedBpids.length === 0) {
-      return {
-        myUnreplied: 0,
-        tasksDueToday: 0,
-        windowsClosingSoon: opts.windowsClosingSoon,
-      };
-    }
+    if (opts.allowedBpids.length === 0) return empty;
     unrepliedQ = unrepliedQ.in("business_phone_number_id", opts.allowedBpids);
+    flaggedQ = flaggedQ.in("business_phone_number_id", opts.allowedBpids);
   }
 
   const tasksQ = supabase
@@ -431,11 +445,44 @@ export async function getHomeBrief(opts: {
     .gte("due_at", start.toISOString())
     .lte("due_at", end.toISOString());
 
-  const [unrepliedRes, tasksRes] = await Promise.all([unrepliedQ, tasksQ]);
+  let myTicketsQ = supabase
+    .from("tickets")
+    .select("id", { count: "exact", head: true })
+    .eq("assigned_to", opts.teamMemberId)
+    .in("status", ["open", "in_progress", "waiting"]);
+
+  let unassignedTicketsQ = supabase
+    .from("tickets")
+    .select("id", { count: "exact", head: true })
+    .is("assigned_to", null)
+    .in("status", ["open", "in_progress", "waiting"]);
+
+  if (opts.allowedBpids !== null) {
+    myTicketsQ = myTicketsQ.in(
+      "business_phone_number_id",
+      opts.allowedBpids,
+    );
+    unassignedTicketsQ = unassignedTicketsQ.in(
+      "business_phone_number_id",
+      opts.allowedBpids,
+    );
+  }
+
+  const [unrepliedRes, tasksRes, flaggedRes, myTicketsRes, unassignedRes] =
+    await Promise.all([
+      unrepliedQ,
+      tasksQ,
+      flaggedQ,
+      myTicketsQ,
+      unassignedTicketsQ,
+    ]);
 
   return {
     myUnreplied: unrepliedRes.count ?? 0,
     tasksDueToday: tasksRes.count ?? 0,
     windowsClosingSoon: opts.windowsClosingSoon,
+    myFlagged: flaggedRes.count ?? 0,
+    myOpenTickets: myTicketsRes.count ?? 0,
+    unassignedTickets: unassignedRes.count ?? 0,
   };
 }

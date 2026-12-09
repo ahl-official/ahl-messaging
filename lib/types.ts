@@ -85,6 +85,8 @@ export interface Contact {
   is_flagged?: boolean | null;
   /** When is_flagged was last set true; null when unflagged. */
   flagged_at?: string | null;
+  /** When set in the future, chat is snoozed out of the default inbox. */
+  snoozed_until?: string | null;
   /** How many contact rows share this wa_id (one per business number).
    *  Stamped by the Contact Hub query when deduping so the table can
    *  show "× N numbers" without re-querying. Absent on inbox/dashboard

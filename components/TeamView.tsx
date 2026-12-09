@@ -511,17 +511,45 @@ function MemberRow({
     ? (ROLES.filter((r) => canManageRole(me.role, r)) as Role[])
     : [];
 
+  const lastSeenMs = member.last_active_at
+    ? new Date(member.last_active_at).getTime()
+    : 0;
+  const online =
+    member.is_active && lastSeenMs > 0 && Date.now() - lastSeenMs < 5 * 60_000;
+  const activeToday =
+    !online &&
+    member.is_active &&
+    lastSeenMs > 0 &&
+    lastSeenMs >= new Date().setHours(0, 0, 0, 0);
+
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
       <span
         className={cn(
-          "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold ring-1 ring-inset",
+          "relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold ring-1 ring-inset",
           member.is_active
             ? "bg-primary/15 text-primary ring-primary/25"
             : "bg-secondary text-muted-foreground ring-border opacity-60",
         )}
       >
         {initials.toUpperCase()}
+        <span
+          className={cn(
+            "absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-background",
+            online
+              ? "bg-emerald-500"
+              : activeToday
+                ? "bg-amber-400"
+                : "bg-zinc-300",
+          )}
+          title={
+            online
+              ? "Online now"
+              : activeToday
+                ? "Active earlier today"
+                : "Offline"
+          }
+        />
       </span>
 
       <div className="min-w-0 flex-1">
@@ -533,6 +561,18 @@ function MemberRow({
             )}
           >
             {displayName}
+          </span>
+          <span
+            className={cn(
+              "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+              online
+                ? "bg-emerald-50 text-emerald-700"
+                : activeToday
+                  ? "bg-amber-50 text-amber-800"
+                  : "bg-secondary text-muted-foreground",
+            )}
+          >
+            {online ? "Online" : activeToday ? "Today" : "Offline"}
           </span>
           {isMe ? (
             <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">

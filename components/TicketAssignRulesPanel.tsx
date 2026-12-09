@@ -15,6 +15,7 @@ type Rule = {
 type Config = {
   enabled: boolean;
   instructions: string;
+  prefer_rule_over_owner?: boolean;
   rules: Rule[];
 };
 
@@ -111,17 +112,31 @@ export function TicketAssignRulesPanel() {
                 />
                 Enabled
               </label>
+              <label className="flex items-center gap-2 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  checked={cfg.prefer_rule_over_owner === true}
+                  onChange={(e) =>
+                    setCfg({
+                      ...cfg,
+                      prefer_rule_over_owner: e.target.checked,
+                    })
+                  }
+                />
+                Prefer rule / instructions assignee over lead owner
+              </label>
               <label className="block text-xs">
                 <span className="font-medium text-muted-foreground">
-                  Instructions (notes)
+                  Instructions (NL — emails &amp; dept words are used)
                 </span>
                 <textarea
                   value={cfg.instructions}
                   onChange={(e) =>
                     setCfg({ ...cfg, instructions: e.target.value })
                   }
-                  rows={2}
+                  rows={3}
                   className="mt-1 w-full rounded-md border bg-background px-2 py-1.5 text-xs"
+                  placeholder="e.g. Refunds to accounts@… Complaints → Service. Prefer CRM team."
                 />
               </label>
               <div className="space-y-2">

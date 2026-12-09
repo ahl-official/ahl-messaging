@@ -58,6 +58,19 @@ export async function POST(request: NextRequest) {
   const admin = createServiceRoleClient();
   const now = new Date();
   const today = now.toISOString().slice(0, 10); // YYYY-MM-DD UTC
+  const nowIso = now.toISOString();
+
+  // Keep team_members.last_active_at fresh for Copilot / presence queries.
+  void (async () => {
+    try {
+      await admin
+        .from("team_members")
+        .update({ last_active_at: nowIso })
+        .eq("user_id", user.id);
+    } catch {
+      /* non-fatal */
+    }
+  })();
 
   // Fetch the existing row (if any) so we can compute new totals atomically.
   const { data: existing } = await admin
@@ -72,8 +85,8 @@ export async function POST(request: NextRequest) {
       user_id: user.id,
       email: user.email ?? null,
       day: today,
-      first_seen_at: now.toISOString(),
-      last_seen_at: now.toISOString(),
+      first_seen_at: nowIso,
+      last_seen_at: nowIso,
       active_seconds: inc,
       window_seconds: 0,
     });
@@ -99,7 +112,7 @@ export async function POST(request: NextRequest) {
   const { error: uErr } = await admin
     .from("user_activity_days")
     .update({
-      last_seen_at: now.toISOString(),
+      last_seen_at: nowIso,
       active_seconds: activeSec,
       window_seconds: windowSec,
     })

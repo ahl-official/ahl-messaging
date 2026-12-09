@@ -32,13 +32,19 @@ export type TicketAssignRule = {
 
 export type TicketAssignRulesConfig = {
   enabled: boolean;
-  /** Free-text operator notes (NL instructions) — stored for UI; matching uses `rules`. */
+  /** Free-text operator notes (NL instructions) — also scanned for emails / dept hints. */
   instructions: string;
+  /**
+   * When true, a matching rule's assignee_email / team pick wins over the
+   * WhatsApp lead owner (Periskope-style department routing).
+   */
+  prefer_rule_over_owner: boolean;
   rules: TicketAssignRule[];
 };
 
 export const DEFAULT_TICKET_ASSIGN_RULES: TicketAssignRulesConfig = {
   enabled: true,
+  prefer_rule_over_owner: false,
   instructions:
     "Always assign the ticket to the CRM agent who owns that lead (inbox assignee or LSQ owner). Keywords only set Department. Fallback team pick is used only when the lead has no owner. Refunds→Accounts, complaints/service→Service, price→Sales, branch/slot→Ops.",
   rules: [
@@ -158,6 +164,7 @@ export function parseTicketAssignRules(raw: string | null | undefined): TicketAs
       : DEFAULT_TICKET_ASSIGN_RULES.rules;
     return {
       enabled: parsed.enabled !== false,
+      prefer_rule_over_owner: parsed.prefer_rule_over_owner === true,
       instructions:
         typeof parsed.instructions === "string"
           ? parsed.instructions
@@ -330,7 +337,7 @@ export async function resolveTicketAssignment(
     return { ...empty, reason: "rules_disabled" };
   }
 
-  // 1) CRM lead owner wins for the person.
+  // 1) CRM lead owner (default person).
   const leadOwner = await resolveLeadOwnerMember(admin, opts.contactId);
 
   // 2) Keywords → department (+ optional fixed email / fallback team).
@@ -347,25 +354,76 @@ export async function resolveTicketAssignment(
     }
   }
 
-  let assignedTo: string | null = leadOwner?.id ?? null;
-  let assigneeEmail: string | null = leadOwner?.email ?? null;
-  let reason = leadOwner
-    ? `lead_owner_${leadOwner.via}`
-    : "no_lead_owner";
+  // 3) NL instructions — scan for an email, or a department word.
+  const instr = (config.instructions ?? "").trim();
+  let instrEmail: string | null = null;
+  let instrDept: TicketDepartment | null = null;
+  if (instr) {
+    const emailMatch = instr.match(
+      /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i,
+    );
+    if (emailMatch) instrEmail = emailMatch[0].toLowerCase();
+    const lower = instr.toLowerCase();
+    if (/\baccounts?\b|\bbilling\b|\brefund/.test(lower)) instrDept = "Accounts";
+    else if (/\bservice\b|\bcomplaint/.test(lower)) instrDept = "Service";
+    else if (/\bsales\b|\bpricing\b|\bprice\b/.test(lower)) instrDept = "Sales";
+    else if (/\bops\b|\boperations?\b|\bbranch\b/.test(lower)) instrDept = "Ops";
+  }
 
-  // Explicit rule email only if lead has no owner (override for routing quirks).
-  if (!assignedTo && rule?.assignee_email) {
+  let assignedTo: string | null = null;
+  let assigneeEmail: string | null = null;
+  let reason = "no_lead_owner";
+
+  const preferRule = config.prefer_rule_over_owner === true;
+
+  async function assignByEmail(
+    email: string,
+    why: string,
+  ): Promise<boolean> {
     const { data: byEmail } = await admin
       .from("team_members")
       .select("id, email")
       .eq("is_active", true)
-      .ilike("email", rule.assignee_email)
+      .ilike("email", email)
       .maybeSingle();
-    if (byEmail?.id) {
-      assignedTo = byEmail.id as string;
-      assigneeEmail = byEmail.email as string;
-      reason = "rule_email";
+    if (!byEmail?.id) return false;
+    assignedTo = byEmail.id as string;
+    assigneeEmail = byEmail.email as string;
+    reason = why;
+    return true;
+  }
+
+  // Prefer rule / NL assignee when configured.
+  if (preferRule) {
+    if (rule?.assignee_email) {
+      await assignByEmail(rule.assignee_email, "rule_email_preferred");
     }
+    if (!assignedTo && instrEmail) {
+      await assignByEmail(instrEmail, "instructions_email");
+    }
+    if (!assignedTo && rule?.team_name) {
+      const picked = await pickLeastLoadedOnTeam(admin, rule.team_name);
+      if (picked) {
+        assignedTo = picked.id;
+        assigneeEmail = picked.email;
+        reason = "rule_team_preferred";
+      }
+    }
+  }
+
+  // Default: lead owner wins.
+  if (!assignedTo && leadOwner) {
+    assignedTo = leadOwner.id;
+    assigneeEmail = leadOwner.email;
+    reason = `lead_owner_${leadOwner.via}`;
+  }
+
+  // Explicit rule email only if still unassigned.
+  if (!assignedTo && rule?.assignee_email) {
+    await assignByEmail(rule.assignee_email, "rule_email");
+  }
+  if (!assignedTo && instrEmail) {
+    await assignByEmail(instrEmail, "instructions_email");
   }
 
   // Unowned lead → fall back to least-loaded on mapped team (usually CRM).
@@ -378,19 +436,21 @@ export async function resolveTicketAssignment(
     }
   }
 
-  if (!rule && !assignedTo) {
+  const department = rule?.department ?? instrDept ?? null;
+
+  if (!rule && !instrDept && !assignedTo) {
     return { ...empty, reason: "no_rule_match_and_no_owner" };
   }
 
   return {
-    department: rule?.department ?? null,
+    department,
     assigned_to: assignedTo,
     assignee_email: assigneeEmail,
     team_name: rule?.team_name ?? null,
     rule_id: rule?.id ?? null,
     reason: assignedTo
       ? reason
-      : rule
+      : department
         ? "department_only"
         : reason,
   };

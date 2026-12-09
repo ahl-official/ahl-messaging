@@ -62,6 +62,9 @@ const DEMO_BRIEF: HomeBrief = {
   myUnreplied: 2,
   tasksDueToday: 1,
   windowsClosingSoon: 1,
+  myFlagged: 1,
+  myOpenTickets: 1,
+  unassignedTickets: 0,
 };
 
 export default async function HomePage() {
@@ -100,6 +103,9 @@ export default async function HomePage() {
         myUnreplied: 0,
         tasksDueToday: 0,
         windowsClosingSoon: stats.windowsExpiringSoon,
+        myFlagged: 0,
+        myOpenTickets: 0,
+        unassignedTickets: 0,
       };
 
   const displayName =

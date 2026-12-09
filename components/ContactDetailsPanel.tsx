@@ -42,6 +42,9 @@ import { LeadNumberField } from "@/components/contact-panel/LeadNumberField";
 import { PhotosRow } from "@/components/contact-panel/PhotosRow";
 import { PackageSharedContent } from "@/components/contact-panel/PackageSharedSection";
 import { PaymentsSection } from "@/components/contact-panel/PaymentsSection";
+import { GroupOpsCard } from "@/components/contact-panel/GroupOpsCard";
+import { ChatPropertiesSection } from "@/components/contact-panel/ChatPropertiesSection";
+import { CaseHistoryTimeline } from "@/components/contact-panel/CaseHistoryTimeline";
 import { usePermissions } from "@/components/PermissionsContext";
 import { maskEmail } from "@/lib/mask";
 import { cn } from "@/lib/utils";
@@ -83,9 +86,9 @@ export function ContactDetailsPanel({
   // open. Choice persists per-tab via the same hook pattern as the
   // LSQ-in-chat toggle.
   // Package Shared / Lead Details share one tab row — at most one open.
-  const [openSection, setOpenSection] = useState<"package" | "lead" | null>(
-    null,
-  );
+  const [openSection, setOpenSection] = useState<
+    "package" | "lead" | "case" | null
+  >(null);
   // Which CRM the Lead Details section is showing (the two branch
   // buttons switch this). Only meaningful when a secondary CRM exists.
   const [activeCrm, setActiveCrm] = useState<"primary" | "secondary">(
@@ -662,6 +665,43 @@ export function ContactDetailsPanel({
           evidence. Click any thumb → fullscreen lightbox with ←/→
           nav and a "Set as profile" action. */}
       {!DEMO_MODE ? <PhotosRow contactId={contact.id} /> : null}
+
+      {!DEMO_MODE ? <GroupOpsCard contact={contact} /> : null}
+
+      {!DEMO_MODE ? (
+        <div className="border-b px-4 py-3">
+          <ChatPropertiesSection contactId={contact.id} />
+        </div>
+      ) : null}
+
+      {!DEMO_MODE ? (
+        <div className="border-b px-4 py-3">
+          <button
+            type="button"
+            onClick={() =>
+              setOpenSection((s) => (s === "case" ? null : "case"))
+            }
+            className={
+              "mb-2 inline-flex items-center gap-1 rounded text-[10px] font-semibold uppercase tracking-wider transition " +
+              (openSection === "case"
+                ? "text-foreground"
+                : "text-muted-foreground hover:text-foreground")
+            }
+            aria-expanded={openSection === "case"}
+          >
+            <ChevronDown
+              className={
+                "h-3.5 w-3.5 transition-transform " +
+                (openSection === "case" ? "rotate-0" : "-rotate-90")
+              }
+            />
+            Case history
+          </button>
+          {openSection === "case" ? (
+            <CaseHistoryTimeline contactId={contact.id} />
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Payments — links sent + paid status + manual "Send receipt"
           button. Polls every 10s so Razorpay-webhook-driven status

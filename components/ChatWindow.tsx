@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Archive, CheckCheck, ChevronLeft, ClipboardCheck, Clock, Eye, EyeOff, Flag, Loader2, MessageCircle, PanelRight, RotateCcw, ShieldAlert, ShieldCheck, Tag, WandSparkles } from "lucide-react";
+import { Archive, CheckCheck, ChevronLeft, ClipboardCheck, Clock, Eye, EyeOff, Flag, Loader2, MessageCircle, Moon, PanelRight, RotateCcw, ShieldAlert, ShieldCheck, Tag, WandSparkles } from "lucide-react";
 import { BookingDialog } from "@/components/BookingDialog";
 import { isAtLeast } from "@/lib/team-types";
 import { CreateTaskModal } from "@/components/CreateTaskModal";
@@ -1265,6 +1265,8 @@ export function ChatWindow({
   const [closingStatus, setClosingStatus] = useState(false);
   const [flagging, setFlagging] = useState(false);
   const [flagged, setFlagged] = useState(false);
+  const [snoozing, setSnoozing] = useState(false);
+  const [snoozedUntil, setSnoozedUntil] = useState<string | null>(null);
   const [blockingBot, setBlockingBot] = useState(false);
   const [botBlocked, setBotBlocked] = useState<boolean>(false);
   useEffect(() => {
@@ -1272,7 +1274,8 @@ export function ChatWindow({
   }, [contact?.id, contact?.bot_blocked_at]);
   useEffect(() => {
     setFlagged(!!contact?.is_flagged);
-  }, [contact?.id, contact?.is_flagged]);
+    setSnoozedUntil(contact?.snoozed_until ?? null);
+  }, [contact?.id, contact?.is_flagged, contact?.snoozed_until]);
 
   // Paste-to-Magic-Message: when the 24h window is closed the composer
   // textarea is disabled, so an image paste can't land there. Catch it at
@@ -1692,6 +1695,81 @@ export function ChatWindow({
           </button>
         ) : null}
 
+        {/* Snooze — hide from default inbox until wake time. */}
+        {!DEMO_MODE && contact ? (
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              disabled={snoozing}
+              onClick={async () => {
+                if (snoozing) return;
+                const currently =
+                  snoozedUntil && new Date(snoozedUntil).getTime() > Date.now();
+                if (currently) {
+                  setSnoozing(true);
+                  try {
+                    const res = await fetch(`/api/contacts/${contact.id}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ snoozed_until: null }),
+                    });
+                    if (res.ok) {
+                      setSnoozedUntil(null);
+                      contact.snoozed_until = null;
+                    }
+                  } finally {
+                    setSnoozing(false);
+                  }
+                  return;
+                }
+                const hours = Number(
+                  prompt("Snooze for how many hours? (1–168)", "4") ?? "",
+                );
+                if (!Number.isFinite(hours) || hours < 1) return;
+                const until = new Date(
+                  Date.now() + Math.min(168, hours) * 3_600_000,
+                ).toISOString();
+                setSnoozing(true);
+                try {
+                  const res = await fetch(`/api/contacts/${contact.id}`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ snoozed_until: until }),
+                  });
+                  if (res.ok) {
+                    setSnoozedUntil(until);
+                    contact.snoozed_until = until;
+                  }
+                } finally {
+                  setSnoozing(false);
+                }
+              }}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-50",
+                snoozedUntil && new Date(snoozedUntil).getTime() > Date.now()
+                  ? "border-sky-300 bg-sky-50 text-sky-800"
+                  : "border-border bg-background text-muted-foreground hover:bg-secondary",
+              )}
+              title={
+                snoozedUntil && new Date(snoozedUntil).getTime() > Date.now()
+                  ? `Snoozed until ${new Date(snoozedUntil).toLocaleString()} — click to wake`
+                  : "Snooze chat"
+              }
+            >
+              {snoozing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Moon className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden min-[1700px]:inline">
+                {snoozedUntil && new Date(snoozedUntil).getTime() > Date.now()
+                  ? "Wake"
+                  : "Snooze"}
+              </span>
+            </button>
+          </div>
+        ) : null}
+
         {/* Close / Reopen chat — sits right of the call control. Closes
             the conversation (status='closed'), which routes it to the
             Closed chip in the contact list and suppresses the 10-min
@@ -1842,7 +1920,13 @@ export function ChatWindow({
                             onDelete={handleDeleteNote}
                           />
                         ) : item.kind === "call" ? (
-                          <CallBubble call={item.call} />
+                          <CallBubble
+                            call={item.call}
+                            contactId={contact.id}
+                            businessPhoneNumberId={
+                              contact.business_phone_number_id
+                            }
+                          />
                         ) : (
                           <LsqActivityBubble activity={item.activity} />
                         )}

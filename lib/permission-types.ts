@@ -12,6 +12,7 @@ import type { Role } from "@/lib/team-types";
 export const PANEL_KEYS = [
   "inbox",
   "home",
+  "copilot",
   "campaigns",
   "contacts",
   "templates",
@@ -31,6 +32,7 @@ export type PanelKey = (typeof PANEL_KEYS)[number];
 export const PANEL_LABEL: Record<PanelKey, string> = {
   inbox: "Inbox",
   home: "Home",
+  copilot: "Ask AI / Copilot",
   campaigns: "Campaigns",
   contacts: "Contacts",
   templates: "Templates",

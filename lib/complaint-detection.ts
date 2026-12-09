@@ -161,6 +161,20 @@ export async function maybeAutoTicketComplaintOrServiceRequest(
       (opts.content ?? "").trim().slice(0, 3500),
     ].join("\n");
 
+    // Prefer webhook/caller bpid; fall back to the contact's number so
+    // analytics NUMBER filters never drop auto-tickets as null-scoped.
+    let ticketBpid = (opts.businessPhoneNumberId ?? "").trim() || null;
+    if (!ticketBpid) {
+      const { data: contactRow } = await admin
+        .from("contacts")
+        .select("business_phone_number_id")
+        .eq("id", opts.contactId)
+        .maybeSingle();
+      ticketBpid =
+        (contactRow?.business_phone_number_id as string | null | undefined)?.trim() ||
+        null;
+    }
+
     const { data: created, error } = await admin
       .from("tickets")
       .insert({
@@ -171,7 +185,7 @@ export async function maybeAutoTicketComplaintOrServiceRequest(
         assigned_to: null,
         created_by: null,
         contact_id: opts.contactId,
-        business_phone_number_id: opts.businessPhoneNumberId ?? null,
+        business_phone_number_id: ticketBpid,
         source_message_id: opts.messageId,
         created_at: now,
         updated_at: now,

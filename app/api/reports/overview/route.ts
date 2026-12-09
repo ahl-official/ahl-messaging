@@ -108,6 +108,11 @@ interface OverviewResponse {
   response_time: ResponseTimeRow[];
   tickets: TicketKpis;
   complaint_resolution: ComplaintResolutionOverview;
+  group_queues: {
+    groups_total: number;
+    group_unreplied: number;
+    group_flagged: number;
+  };
 }
 
 export async function GET(request: NextRequest) {
@@ -198,6 +203,21 @@ export async function GET(request: NextRequest) {
     .eq("template_name", "magic_message")
     .gte("timestamp", sinceIso);
 
+  let groupTotalQ = admin
+    .from("contacts")
+    .select("id", { count: "exact", head: true })
+    .eq("is_group", true);
+  let groupUnrepliedQ = admin
+    .from("contacts")
+    .select("id", { count: "exact", head: true })
+    .eq("is_group", true)
+    .eq("last_message_direction", "inbound");
+  let groupFlaggedQ = admin
+    .from("contacts")
+    .select("id", { count: "exact", head: true })
+    .eq("is_group", true)
+    .eq("is_flagged", true);
+
   if (scopeBpids !== null) {
     inQ = inQ.in("business_phone_number_id", scopeBpids);
     outQ = outQ.in("business_phone_number_id", scopeBpids);
@@ -207,6 +227,12 @@ export async function GET(request: NextRequest) {
     unrepliedQ = unrepliedQ.in("business_phone_number_id", scopeBpids);
     unrepliedAgeQ = unrepliedAgeQ.in("business_phone_number_id", scopeBpids);
     magicQ = magicQ.in("business_phone_number_id", scopeBpids);
+    groupTotalQ = groupTotalQ.in("business_phone_number_id", scopeBpids);
+    groupUnrepliedQ = groupUnrepliedQ.in(
+      "business_phone_number_id",
+      scopeBpids,
+    );
+    groupFlaggedQ = groupFlaggedQ.in("business_phone_number_id", scopeBpids);
   }
 
   // ---- 2. Daily volume + 5. Peak hours come from one big pull.
@@ -276,6 +302,9 @@ export async function GET(request: NextRequest) {
     leaderboardRes,
     tagsRes,
     rtRes,
+    groupTotalRes,
+    groupUnrepliedRes,
+    groupFlaggedRes,
   ] = await Promise.all([
     inQ,
     outQ,
@@ -290,6 +319,9 @@ export async function GET(request: NextRequest) {
     leaderboardQ,
     tagsQ,
     rtQ,
+    groupTotalQ,
+    groupUnrepliedQ,
+    groupFlaggedQ,
   ]);
 
   const nowMs = Date.now();
@@ -507,6 +539,10 @@ export async function GET(request: NextRequest) {
         );
 
   // ---- Tickets + complaint resolution analytics (Phase 1) ----
+  // Scope by ticket.business_phone_number_id only (keep URLs small — do
+  // NOT expand to every contact id; that 414s nginx on busy numbers).
+  // Null-bpid orphans: fetch the small null set in-range, then keep
+  // rows whose contact currently lives on a scoped number.
   const openStatuses = ["open", "in_progress", "waiting"];
 
   let openNowQ = admin
@@ -518,6 +554,10 @@ export async function GET(request: NextRequest) {
     .select("id", { count: "exact", head: true })
     .in("status", openStatuses)
     .is("assigned_to", null);
+  let ticketsCreatedQ = admin
+    .from("tickets")
+    .select("id,status,created_at,resolved_at,closed_at,assigned_to,contact_id,business_phone_number_id")
+    .gte("created_at", sinceIso);
 
   if (scopeBpids !== null) {
     openNowQ = openNowQ.in("business_phone_number_id", scopeBpids);
@@ -525,27 +565,135 @@ export async function GET(request: NextRequest) {
       "business_phone_number_id",
       scopeBpids,
     );
-  }
-
-  let ticketsCreatedQ = admin
-    .from("tickets")
-    .select("id,status,created_at,resolved_at,closed_at,assigned_to")
-    .gte("created_at", sinceIso);
-  if (scopeBpids !== null) {
     ticketsCreatedQ = ticketsCreatedQ.in("business_phone_number_id", scopeBpids);
   }
 
-  const [openNowRes, unassignedOpenNowRes, ticketsCreatedRes] =
-    await Promise.all([openNowQ, unassignedOpenNowQ, ticketsCreatedQ]);
+  const nullTicketsQ =
+    scopeBpids === null
+      ? null
+      : admin
+          .from("tickets")
+          .select(
+            "id,status,created_at,resolved_at,closed_at,assigned_to,contact_id,business_phone_number_id",
+          )
+          .gte("created_at", sinceIso)
+          .is("business_phone_number_id", null);
 
-  const ticketsCreated = (ticketsCreatedRes.data ?? []) as Array<{
+  const nullOpenQ =
+    scopeBpids === null
+      ? null
+      : admin
+          .from("tickets")
+          .select("id,contact_id")
+          .in("status", openStatuses)
+          .is("business_phone_number_id", null);
+
+  const nullUnassignedOpenQ =
+    scopeBpids === null
+      ? null
+      : admin
+          .from("tickets")
+          .select("id,contact_id")
+          .in("status", openStatuses)
+          .is("assigned_to", null)
+          .is("business_phone_number_id", null);
+
+  const [
+    openNowRes,
+    unassignedOpenNowRes,
+    ticketsCreatedRes,
+    nullTicketsRes,
+    nullOpenRes,
+    nullUnassignedOpenRes,
+  ] = await Promise.all([
+    openNowQ,
+    unassignedOpenNowQ,
+    ticketsCreatedQ,
+    nullTicketsQ ?? Promise.resolve({ data: [] as unknown[], error: null }),
+    nullOpenQ ?? Promise.resolve({ data: [] as unknown[], error: null }),
+    nullUnassignedOpenQ ?? Promise.resolve({ data: [] as unknown[], error: null }),
+  ]);
+
+  if (ticketsCreatedRes.error) {
+    console.error(
+      "[reports/overview] tickets created query failed:",
+      ticketsCreatedRes.error.message,
+    );
+  }
+
+  type TicketRow = {
     id: string;
     status: string;
     created_at: string;
     resolved_at: string | null;
     closed_at: string | null;
     assigned_to: string | null;
-  }>;
+    contact_id?: string | null;
+    business_phone_number_id?: string | null;
+  };
+
+  let ticketsCreated = (ticketsCreatedRes.data ?? []) as TicketRow[];
+  let openNowCount = openNowRes.count ?? 0;
+  let unassignedOpenNowCount = unassignedOpenNowRes.count ?? 0;
+
+  // Attach null-bpid tickets whose contact is on a scoped number.
+  if (scopeBpids !== null) {
+    const orphanRows = [
+      ...((nullTicketsRes.data ?? []) as TicketRow[]),
+      ...((nullOpenRes.data ?? []) as TicketRow[]),
+      ...((nullUnassignedOpenRes.data ?? []) as TicketRow[]),
+    ];
+    const orphanContactIds = [
+      ...new Set(
+        orphanRows
+          .map((t) => t.contact_id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const orphanContactOnScope = new Set<string>();
+    if (orphanContactIds.length > 0) {
+      for (let i = 0; i < orphanContactIds.length; i += 200) {
+        const chunk = orphanContactIds.slice(i, i + 200);
+        const { data: contacts } = await admin
+          .from("contacts")
+          .select("id,business_phone_number_id")
+          .in("id", chunk);
+        for (const c of contacts ?? []) {
+          if (
+            c.business_phone_number_id &&
+            scopeBpids.includes(c.business_phone_number_id as string)
+          ) {
+            orphanContactOnScope.add(c.id as string);
+          }
+        }
+      }
+    }
+
+    const seen = new Set(ticketsCreated.map((t) => t.id));
+    for (const t of (nullTicketsRes.data ?? []) as TicketRow[]) {
+      if (
+        t.contact_id &&
+        orphanContactOnScope.has(t.contact_id) &&
+        !seen.has(t.id)
+      ) {
+        ticketsCreated.push(t);
+        seen.add(t.id);
+      }
+    }
+
+    const nullOpenCount = ((nullOpenRes.data ?? []) as TicketRow[]).filter(
+      (t) => t.contact_id && orphanContactOnScope.has(t.contact_id),
+    ).length;
+    const nullUnassignedCount = (
+      (nullUnassignedOpenRes.data ?? []) as TicketRow[]
+    ).filter(
+      (t) => t.contact_id && orphanContactOnScope.has(t.contact_id),
+    ).length;
+
+    openNowCount = (openNowRes.count ?? 0) + nullOpenCount;
+    unassignedOpenNowCount =
+      (unassignedOpenNowRes.count ?? 0) + nullUnassignedCount;
+  }
 
   const resolvedInRange = ticketsCreated.filter((t) =>
     ["resolved", "closed"].includes(t.status),
@@ -553,8 +701,8 @@ export async function GET(request: NextRequest) {
 
   const ticketKpis: TicketKpis = {
     created_in_range: ticketsCreated.length,
-    open_now: openNowRes.count ?? 0,
-    unassigned_open_now: unassignedOpenNowRes.count ?? 0,
+    open_now: openNowCount,
+    unassigned_open_now: unassignedOpenNowCount,
     resolved_in_range: resolvedInRange,
   };
 
@@ -682,6 +830,11 @@ export async function GET(request: NextRequest) {
     response_time: responseTime,
     tickets: ticketKpis,
     complaint_resolution: complaintResolution,
+    group_queues: {
+      groups_total: groupTotalRes.count ?? 0,
+      group_unreplied: groupUnrepliedRes.count ?? 0,
+      group_flagged: groupFlaggedRes.count ?? 0,
+    },
   };
 
   return NextResponse.json(out);

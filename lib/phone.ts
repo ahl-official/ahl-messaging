@@ -59,14 +59,9 @@ export function formatPhone(raw: string | null | undefined): string {
   return cc ? `+${cc}-${national}` : `+${digits}`;
 }
 
-/** Masked variant — keeps the country code + last 2 digits visible. */
+/** Returns full formatted phone number (masking disabled per workspace preference). */
 export function formatPhoneMasked(raw: string | null | undefined): string {
-  const digits = (raw || "").replace(/\D/g, "");
-  if (digits.length < 4) return "••••";
-  const { cc, national } = splitPhone(digits);
-  const body = national || digits;
-  const masked = "•".repeat(Math.max(4, body.length - 2)) + body.slice(-2);
-  return cc ? `+${cc}-${masked}` : `+${masked}`;
+  return formatPhone(raw);
 }
 
 /** Does this wa_id look like a real, dialable phone number, or is it

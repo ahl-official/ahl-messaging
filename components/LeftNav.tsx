@@ -19,6 +19,7 @@ import {
   PhoneCall,
   Zap,
   Settings,
+  Sparkles,
   Target,
   Ticket,
   Split,
@@ -47,6 +48,7 @@ interface NavItem {
 
 const items: NavItem[] = [
   { href: "/home",            label: "Home",         icon: Home,           enabled: true, panel: "home" },
+  { href: "/copilot",         label: "Ask AI",       icon: Sparkles,       enabled: true, panel: "copilot" },
   { href: "/dashboard",       label: "Inbox",        icon: Inbox,          enabled: true, panel: "inbox" },
   { href: "/bird-eye",        label: "Bird's Eye",   icon: Grid3x3,        enabled: true, panel: "inbox" },
   { href: "/contacts",        label: "Contacts",     icon: Users,          enabled: true, panel: "contacts" },
