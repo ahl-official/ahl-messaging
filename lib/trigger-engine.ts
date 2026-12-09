@@ -2237,7 +2237,7 @@ async function executeNode(admin: Admin, node: NodeRow, ctx: RunContext): Promis
               ctx.vars.name,
               ctx.vars.full_name,
               String(ctx.contact.name ?? ""),
-              isPlausiblePersonName(ctx.contact.profile_name)
+              isPlausiblePersonName(String(ctx.contact.profile_name ?? ""))
                 ? String(ctx.contact.profile_name ?? "")
                 : "",
             ) || "N/A",
