@@ -115,19 +115,17 @@ export async function GET(request: NextRequest) {
 
   // Hide snoozed chats from the default inbox (still visible when
   // ?include_snoozed=1 or when viewing Flagged / Mine / search).
+  // Filtered in JS after fetch so this route never 500s if migration
+  // 0139_contact_snooze.sql hasn't been applied to the DB yet.
   const includeSnoozed =
     request.nextUrl.searchParams.get("include_snoozed") === "1";
-  if (
+  const shouldHideSnoozed =
     !includeSnoozed &&
     !flaggedParam &&
     !mineParam &&
     !myLeaksParam &&
-    !unassignedParam
-  ) {
-    query = query.or(
-      `snoozed_until.is.null,snoozed_until.lte.${new Date().toISOString()}`,
-    );
-  }
+    !unassignedParam &&
+    !stageParam;
   // "Unassigned" = available to be picked up. A lead is available when it
   // has no dashboard assignee AND either no LSQ owner OR its owner is a
   // "monitor" user (who only watches, doesn't work leads). Leads owned by
@@ -252,7 +250,14 @@ export async function GET(request: NextRequest) {
   // single-row polling in DashboardView (chat header + contact details
   // panel) sees the same value the sidebar does — without persistence,
   // the sidebar got the borrow but the header/panel stayed on initials.
-  const contacts = (data ?? []) as Contact[];
+  const nowMs = Date.now();
+  const contacts = ((data ?? []) as Contact[]).filter((c) => {
+    if (!shouldHideSnoozed) return true;
+    const until = (c as Contact & { snoozed_until?: string | null }).snoozed_until;
+    if (!until) return true;
+    const t = Date.parse(until);
+    return !Number.isFinite(t) || t <= nowMs;
+  });
   const missing = contacts.filter((c) => !c.avatar_url && c.wa_id);
   if (missing.length > 0) {
     const waIds = Array.from(new Set(missing.map((c) => c.wa_id)));
