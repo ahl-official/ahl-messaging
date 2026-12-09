@@ -108,8 +108,8 @@ export function isPlausiblePersonName(raw: string | null | undefined): boolean {
   if (/[?=&#]/.test(t) && t.includes("=")) return false;
   if (looksLikeQuestionOrBotPrompt(t)) return false;
   if (GREETING_ONLY.test(t)) return false;
-  // Filler / non-names
-  if (/^(hmm+|umm+|huh+|ok+|okay|idk|n\/?a|none|test)$/i.test(t)) return false;
+  // Filler / non-names / scheduling shorthand ("tom" = tomorrow)
+  if (/^(hmm+|umm+|huh+|ok+|okay|idk|n\/?a|none|test|tom|tmrw|tmr|tomorrow|today|tdy|yesterday)$/i.test(t)) return false;
   // Still starts/ends with greeting filler → not a clean name yet
   if (GREETING_PREFIX.test(t + " ")) return false;
   if (TRAILING_FILLER.test(" " + t)) return false;

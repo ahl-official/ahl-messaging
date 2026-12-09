@@ -152,11 +152,10 @@ export async function applyAhlCrmLeadToContacts(
   }
 
   const clientName = String(payload.clientName ?? "").trim();
-  if (clientName) {
-    const nameless = list.filter((c) => !(c.name ?? "").trim()).map((c) => c.id);
-    if (nameless.length > 0) {
-      await admin.from("contacts").update({ name: clientName }).in("id", nameless);
-    }
+  if (clientName && !/^n\/?a$/i.test(clientName)) {
+    // CRM clientName is the source of truth — overwrite bogus extracted names
+    // (like "Tom" from "appointment tom") as well as blank names.
+    await admin.from("contacts").update({ name: clientName }).in("id", ids);
   }
 
   return {

@@ -2225,17 +2225,17 @@ async function executeNode(admin: Admin, node: NodeRow, ctx: RunContext): Promis
           phone: ctx.waId,
           business_phone_number_id: ctx.bpid,
           // Flat fields n8n / Sheets map easily.
-          // Name priority: typed / saved lead name → CTWA WhatsApp profile.
-          // We always ask for name on new chats; if they haven't answered yet
-          // (or never do), the sheet still gets the CTWA profile name.
-          name: firstNonEmpty(
-            ctx.vars.user_name,
-            ctx.vars.Name,
-            ctx.vars.name,
-            ctx.vars.full_name,
-            String(ctx.contact.name ?? ""),
-            String(ctx.contact.profile_name ?? ""),
-          ),
+          // Name priority: typed / saved lead name → "N/A".
+          // Do NOT fall back to WhatsApp profile_name — handles often contain
+          // emojis, dots, or random social text (e.g. 💪, 🎀🤍, ".").
+          name:
+            firstNonEmpty(
+              ctx.vars.user_name,
+              ctx.vars.Name,
+              ctx.vars.name,
+              ctx.vars.full_name,
+              String(ctx.contact.name ?? ""),
+            ) || "N/A",
           ctwa_name: String(ctx.contact.profile_name ?? ""),
           city: ctx.vars.city || ctx.vars.City || "",
           product:

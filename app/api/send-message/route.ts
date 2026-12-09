@@ -589,11 +589,14 @@ export async function POST(request: NextRequest) {
 
   // Fire-and-forget — the inbox preview updates via realtime/poll, so don't
   // make the operator's send wait on this write to return. Also reopen if
-  // closed so the "Bot paused" bar appears immediately on human takeover.
+  // closed AND permanently block the AI bot ("human_takeover") so it never
+  // jumps back in mid-conversation until an agent explicitly clicks Unblock.
   void admin
     .from("contacts")
     .update({
       status: "open",
+      bot_blocked_at: nowIso,
+      bot_blocked_reason: "human_takeover",
       last_message_at: nowIso,
       last_message_preview: listPreview.slice(0, 120),
       last_message_direction: "outbound",
@@ -602,15 +605,8 @@ export async function POST(request: NextRequest) {
     .eq("id", contactId)
     .then(() => {}, () => {});
 
-  // Human reply clears human-handoff mute + stage immediately (manual /
-  // off-topic blocks stay untouched).
+  // Human reply also clears the legacy "WhatsApp - Human Handoff" stage tag.
   if (contactId) {
-    void admin
-      .from("contacts")
-      .update({ bot_blocked_at: null, bot_blocked_reason: null })
-      .eq("id", contactId)
-      .eq("bot_blocked_reason", "human_handoff")
-      .then(() => {}, () => {});
     void admin
       .from("contacts")
       .update({ lsq_stage: null })
