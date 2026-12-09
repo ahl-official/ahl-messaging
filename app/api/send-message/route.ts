@@ -588,15 +588,22 @@ export async function POST(request: NextRequest) {
   }
 
   // Fire-and-forget — the inbox preview updates via realtime/poll, so don't
-  // make the operator's send wait on this write to return. Also reopen if
-  // closed AND permanently block the AI bot ("human_takeover") so it never
-  // jumps back in mid-conversation until an agent explicitly clicks Unblock.
+  // make the operator's send wait on this write to return.
+  // ONLY when a real human agent (actingUserEmail, not internalOk trigger
+  // flows / receipts / drips) sends a reply: reopen if closed, permanently
+  // block the AI bot ("human_takeover") until manually unblocked, and clear
+  // any legacy "WhatsApp - Human Handoff" stage tag.
+  const isHumanAgentSend = !internalOk && Boolean(actingUserEmail);
   void admin
     .from("contacts")
     .update({
-      status: "open",
-      bot_blocked_at: nowIso,
-      bot_blocked_reason: "human_takeover",
+      ...(isHumanAgentSend
+        ? {
+            status: "open",
+            bot_blocked_at: nowIso,
+            bot_blocked_reason: "human_takeover",
+          }
+        : {}),
       last_message_at: nowIso,
       last_message_preview: listPreview.slice(0, 120),
       last_message_direction: "outbound",
@@ -605,8 +612,7 @@ export async function POST(request: NextRequest) {
     .eq("id", contactId)
     .then(() => {}, () => {});
 
-  // Human reply also clears the legacy "WhatsApp - Human Handoff" stage tag.
-  if (contactId) {
+  if (contactId && isHumanAgentSend) {
     void admin
       .from("contacts")
       .update({ lsq_stage: null })
