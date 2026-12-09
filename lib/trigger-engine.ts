@@ -2219,23 +2219,28 @@ async function executeNode(admin: Admin, node: NodeRow, ctx: RunContext): Promis
           outboundVars[k] = v;
         }
 
+        const { isPlausiblePersonName } = await import("@/lib/intake-ai-extract");
         const payload = {
           contact_id: ctx.contactId,
           wa_id: ctx.waId,
           phone: ctx.waId,
           business_phone_number_id: ctx.bpid,
           // Flat fields n8n / Sheets map easily.
-          // Name priority: typed / saved lead name → CTWA WhatsApp profile.
-          // We always ask for name on new chats; if they haven't answered yet
-          // (or never do), the sheet still gets the CTWA profile name.
-          name: firstNonEmpty(
-            ctx.vars.user_name,
-            ctx.vars.Name,
-            ctx.vars.name,
-            ctx.vars.full_name,
-            String(ctx.contact.name ?? ""),
-            String(ctx.contact.profile_name ?? ""),
-          ),
+          // Name priority: typed / saved lead name → clean profile_name → "N/A".
+          // Only fall back to WhatsApp profile_name when it passes
+          // isPlausiblePersonName (rejects emojis like 💪/🎀🤍, ".", long
+          // phrases, numbers, etc. → those become "N/A").
+          name:
+            firstNonEmpty(
+              ctx.vars.user_name,
+              ctx.vars.Name,
+              ctx.vars.name,
+              ctx.vars.full_name,
+              String(ctx.contact.name ?? ""),
+              isPlausiblePersonName(String(ctx.contact.profile_name ?? ""))
+                ? String(ctx.contact.profile_name ?? "")
+                : "",
+            ) || "N/A",
           ctwa_name: String(ctx.contact.profile_name ?? ""),
           city: ctx.vars.city || ctx.vars.City || "",
           product:

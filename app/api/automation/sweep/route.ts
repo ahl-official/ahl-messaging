@@ -27,7 +27,23 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServiceRoleClient } from "@/lib/supabase/server";
 import { getCredential } from "@/lib/credentials";
-import { runAutomation, AI_SENDER_EMAIL } from "@/lib/automation";
+import {
+  runAutomation,
+  AI_SENDER_EMAIL,
+  HANDOFF_BLOCK_REASON,
+} from "@/lib/automation";
+
+// Skip reasons that will not change on their own for the same trigger_message_id.
+// Re-running sweep every 30s on these only creates noisy skipped logs (e.g.
+// ~2,880 rows/day per chat waiting on a human handoff). When a human replies
+// and the customer sends a *new* message, that message gets a new id and runs
+// normally.
+const TERMINAL_SKIP_REASONS = new Set<string>([
+  "stale_trigger_newer_inbound",
+  "human handoff — waiting for agent reply",
+  "human handoff stage — waiting for agent reply",
+  "bot blocked — off-topic / app guidelines",
+]);
 
 export const runtime = "nodejs";
 // Run sequentially up to ~60s so the periodic call doesn't spawn
@@ -47,6 +63,8 @@ interface ContactRow {
   business_phone_number_id: string | null;
   last_human_typing_at: string | null;
   last_message_at: string | null;
+  bot_blocked_at: string | null;
+  bot_blocked_reason: string | null;
 }
 
 interface ConfigRow {
@@ -129,7 +147,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<SweepResu
   // through sweep was the source of duplicate AI replies.
   const { data: contacts, error } = await admin
     .from("contacts")
-    .select("id, business_phone_number_id, last_human_typing_at, last_message_at")
+    .select("id, business_phone_number_id, last_human_typing_at, last_message_at, bot_blocked_at, bot_blocked_reason")
     .gte("last_message_at", staleCutoffIso)
     .is("automation_pending_at", null)
     .order("last_message_at", { ascending: false })
@@ -151,6 +169,16 @@ export async function POST(request: NextRequest): Promise<NextResponse<SweepResu
     const cfg = cfgMap.get(c.business_phone_number_id);
     if (!cfg) continue;
 
+    // Off-topic / manual bot blocks stay muted until an agent clears them —
+    // skip before querying messages/logs. (human_handoff auto-clears once an
+    // agent replies, so it is handled via TERMINAL_SKIP_REASONS below.)
+    if (
+      c.bot_blocked_at &&
+      (c.bot_blocked_reason ?? "").trim() !== HANDOFF_BLOCK_REASON
+    ) {
+      continue;
+    }
+
     // Fetch the most recent message for this contact. Cheap because of
     // the (contact_id, timestamp) index.
     const { data: latestRows } = await admin
@@ -158,6 +186,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<SweepResu
       .select("id, contact_id, direction, timestamp, sent_by_email")
       .eq("contact_id", c.id)
       .order("timestamp", { ascending: false })
+      .order("id", { ascending: false })
       .limit(1);
     const latest = (latestRows?.[0] ?? null) as MessageRow | null;
     if (!latest) continue;
@@ -191,14 +220,34 @@ export async function POST(request: NextRequest): Promise<NextResponse<SweepResu
 
     // Already-handled guard — has automation_logs already processed
     // this exact trigger message? Avoids a sweep firing twice on the
-    // same inbound when two cron ticks overlap.
+    // same inbound when two cron ticks overlap, and stops terminal skips
+    // (stale trigger, human handoff waiting on agent, bot block) from
+    // re-firing every 30s.
     const { data: priorLogs } = await admin
       .from("automation_logs")
-      .select("id, status")
+      .select("id, status, skip_reason")
       .eq("trigger_message_id", latest.id)
-      .in("status", ["success", "failed"])
-      .limit(1);
-    if (priorLogs && priorLogs.length > 0) continue;
+      .order("created_at", { ascending: false })
+      .limit(20);
+    const rows = (priorLogs ?? []) as Array<{
+      status: string;
+      skip_reason: string | null;
+    }>;
+    const alreadyHandled = rows.some(
+      (l) =>
+        l.status === "success" ||
+        l.status === "failed" ||
+        (l.status === "skipped" &&
+          l.skip_reason != null &&
+          TERMINAL_SKIP_REASONS.has(l.skip_reason)),
+    );
+    const emptyRuns = rows.filter(
+      (l) =>
+        l.status === "skipped" &&
+        l.skip_reason === "empty output after sanitize",
+    ).length;
+    // Empty output is often a one-off glitch: allow one sweep retry, then stop.
+    if (alreadyHandled || emptyRuns >= 2) continue;
 
     // All gates passed — fire the bot. We `await` so a single tick
     // doesn't blow past the maxDuration budget by spawning many

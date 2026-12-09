@@ -699,6 +699,10 @@ async function decideRun(opts: {
           reason: "human handoff — waiting for agent reply",
         };
       }
+    } else if (blockReason === "human_takeover") {
+      return { run: false, reason: "bot blocked — human agent handling" };
+    } else if (blockReason === "manual") {
+      return { run: false, reason: "bot blocked — manual" };
     } else {
       return { run: false, reason: "bot blocked — off-topic / app guidelines" };
     }
@@ -2664,14 +2668,17 @@ async function pushAiCollectedToAhlSheet(opts: {
     if (!city && skimmed.city) city = skimmed.city;
   }
 
-  // Need at least a real name (not empty). City can follow in a later update.
-  // Prefer contact.name over profile_name so we don't sheet-push a WA handle
-  // alone before the client shared their real name — unless extract/skim found one.
+  // Fall back to WhatsApp profile_name ONLY when it looks like a real person
+  // name (no emojis / "." / long phrases). Otherwise send "N/A" when we have
+  // city or a forced push.
   if (!name) {
     const profile = String(contact.profile_name ?? "").trim();
-    // Only fall back to profile when we also have city (stronger signal the
-    // chat progressed) — otherwise wait for AI to capture a real name.
-    if (profile && city) name = profile;
+    const { isPlausiblePersonName } = await import("@/lib/intake-ai-extract");
+    if (profile && isPlausiblePersonName(profile)) {
+      name = profile;
+    } else if (city || opts.force) {
+      name = "N/A";
+    }
   }
   if (!name) {
     return;
@@ -2846,7 +2853,7 @@ async function pushAiCollectedToAhlSheet(opts: {
         __ai_sheet_sig: sig,
         __ai_sheet_pushed_at: new Date().toISOString(),
       },
-      ...(nameFromExtract && name ? { name } : {}),
+      ...(nameFromExtract && name && name !== "N/A" ? { name } : {}),
     })
     .eq("id", opts.contactId);
 

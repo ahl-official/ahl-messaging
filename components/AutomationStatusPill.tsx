@@ -104,17 +104,39 @@ export function AutomationStatusPill({
   const remainingSec = resumesAt ? Math.max(0, Math.round((resumesAt - now) / 1000)) : 0;
 
   if (status.blocked) {
+    const reason = (status.blocked_reason ?? "").trim();
+    const isHumanTakeover = reason === "human_takeover";
+    const isManual = reason === "manual";
+    const isHandoff = reason === "human_handoff";
+    const label = isHumanTakeover
+      ? "Bot blocked — human agent handling. Click Unblock bot to resume AI."
+      : isManual
+        ? "Bot blocked manually — click Unblock bot to resume AI."
+        : isHandoff
+          ? "Human handoff — bot paused until an agent replies."
+          : "Chat blocked due to app guidelines — bot paused. You can still reply manually.";
+    const barTone =
+      isHumanTakeover || isManual || isHandoff
+        ? "bg-amber-50 text-amber-900"
+        : "bg-rose-50 text-rose-800";
+    const btnTone =
+      isHumanTakeover || isManual || isHandoff
+        ? "border-amber-300 text-amber-800 hover:bg-amber-100"
+        : "border-rose-300 text-rose-700 hover:bg-rose-100";
     return (
-      <div className="flex items-center justify-between gap-3 border-b bg-rose-50 pl-6 pr-4 py-1.5 text-[11px] text-rose-800">
+      <div className={cn("flex items-center justify-between gap-3 border-b pl-6 pr-4 py-1.5 text-[11px]", barTone)}>
         <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
           <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">Chat blocked due to app guidelines — bot paused. You can still reply manually.</span>
+          <span className="truncate">{label}</span>
         </span>
         <button
           type="button"
           onClick={unblock}
           disabled={unblocking}
-          className="shrink-0 rounded-md border border-rose-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+          className={cn(
+            "shrink-0 rounded-md border bg-white px-2 py-0.5 text-[10px] font-semibold disabled:opacity-50",
+            btnTone,
+          )}
         >
           {unblocking ? "Unblocking…" : "Unblock bot"}
         </button>
@@ -153,7 +175,7 @@ export function AutomationStatusPill({
         <span className="truncate">Bot is live — will reply to the next inbound</span>
       </span>
       <span className="shrink-0 text-[10px] text-primary/80">
-        Auto-pauses for {status.takeover_minutes}m when you type
+        Blocks bot when you reply
       </span>
     </div>
   );
