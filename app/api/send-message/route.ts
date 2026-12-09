@@ -588,10 +588,12 @@ export async function POST(request: NextRequest) {
   }
 
   // Fire-and-forget — the inbox preview updates via realtime/poll, so don't
-  // make the operator's send wait on this write to return.
+  // make the operator's send wait on this write to return. Also reopen if
+  // closed so the "Bot paused" bar appears immediately on human takeover.
   void admin
     .from("contacts")
     .update({
+      status: "open",
       last_message_at: nowIso,
       last_message_preview: listPreview.slice(0, 120),
       last_message_direction: "outbound",
@@ -599,6 +601,23 @@ export async function POST(request: NextRequest) {
     })
     .eq("id", contactId)
     .then(() => {}, () => {});
+
+  // Human reply clears human-handoff mute + stage immediately (manual /
+  // off-topic blocks stay untouched).
+  if (contactId) {
+    void admin
+      .from("contacts")
+      .update({ bot_blocked_at: null, bot_blocked_reason: null })
+      .eq("id", contactId)
+      .eq("bot_blocked_reason", "human_handoff")
+      .then(() => {}, () => {});
+    void admin
+      .from("contacts")
+      .update({ lsq_stage: null })
+      .eq("id", contactId)
+      .ilike("lsq_stage", "whatsapp - human handoff")
+      .then(() => {}, () => {});
+  }
 
   // Periskope "unflag on reply" — respects Settings → AI → Flagging mode
   // (clear all vs only the quoted message).
