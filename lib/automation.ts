@@ -212,6 +212,35 @@ function looksEnglish(text: string): boolean {
 
 const wordCount = (s: string) => (s || "").trim().split(/\s+/).filter(Boolean).length;
 
+/** Newest inbound id. Same ordering as the send-time freshness check. */
+async function latestInboundMessageId(
+  admin: ReturnType<typeof createServiceRoleClient>,
+  contactId: string,
+): Promise<string | null> {
+  const { data } = await admin
+    .from("messages")
+    .select("id")
+    .eq("contact_id", contactId)
+    .eq("direction", "inbound")
+    .order("timestamp", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return (data?.id as string | undefined) ?? null;
+}
+
+/** Cut a reply to N words in code. Keep a phone, link, or email that would
+ *  otherwise be chopped off the end. */
+function truncateToWords(text: string, maxWords: number): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (maxWords <= 0 || words.length <= maxWords) return text.trim();
+  let out = words.slice(0, maxWords).join(" ");
+  const tail = words.slice(maxWords).join(" ");
+  const keep = tail.match(/(\+?\d[\d\s-]{8,}\d|https?:\/\/\S+|[\w.+-]+@[\w.-]+)/);
+  if (keep && !out.includes(keep[1])) out = `${out} ${keep[1]}`;
+  return out;
+}
+
 /** CTWA / Meta ad click payloads — tracking junk, not a real customer sentence. */
 function isCtwaOrAdTrackingPayload(text: string): boolean {
   const t = (text || "").trim();
@@ -227,53 +256,49 @@ function isCtwaOrAdTrackingPayload(text: string): boolean {
   return false;
 }
 
-// Compress an over-long bot reply to ONE short WhatsApp line (<=15 words),
-// keeping any phone number / link / email exactly. A hard cap so the long
-// persona prompt can't produce verbose paragraphs that read as spam.
-async function compressReply(text: string, maxWords = 15): Promise<string | null> {
-  try {
-    const resp = await openaiChatCompletion({
-      messages: [
-        {
-          role: "system",
-          content:
-            `Rewrite the assistant's WhatsApp reply as ONE short line, MAX ${maxWords} words, in the SAME language and script as the input. Keep the core message and copy ANY phone number, link or email EXACTLY. No greeting padding, no line breaks. Output only the rewritten line.`,
-        },
-        { role: "user", content: text.slice(0, 1200) },
-      ],
-      model: "gpt-4o-mini",
-      temperature: 0.3,
-      maxTokens: Math.max(40, maxWords * 4),
-    });
-    const out = sanitizeAiOutput(resp.text);
-    return out || null;
-  } catch {
-    return null;
+// One paid cleanup, and only when the reply is in the wrong script or
+// language. Length alone is trimmed in code. A normal reply never reaches this.
+async function cleanupReply(
+  text: string,
+  opts: {
+    maxWords: number;
+    target: "English" | "Hinglish";
+    needsScriptOrLanguage: boolean;
+  },
+): Promise<string> {
+  const over = opts.maxWords > 0 && wordCount(text) > opts.maxWords + 1;
+  if (!opts.needsScriptOrLanguage) {
+    return over ? truncateToWords(text, opts.maxWords) : text;
   }
-}
-
-// Convert a reply that slipped into Devanagari/Hindi script to Hinglish
-// (Roman letters), keeping the meaning + any phone/link/email. Hard guard so
-// we never send pure-Hindi script.
-async function romanizeReply(text: string): Promise<string | null> {
   try {
     const resp = await openaiChatCompletion({
       messages: [
         {
           role: "system",
-          content:
-            "Rewrite the message in Hinglish using ONLY English/Roman letters (no Devanagari). Keep the exact meaning, tone and length, and copy any phone number, link or email exactly. Output only the rewritten message.",
+          content: [
+            `Rewrite this WhatsApp reply in ${opts.target}.`,
+            opts.target === "English"
+              ? "Use natural plain English only. No Devanagari and no other language."
+              : "Use Hinglish in Roman letters only. No Devanagari.",
+            opts.maxWords > 0
+              ? `Maximum ${opts.maxWords} words.`
+              : "Keep the reply short.",
+            "Keep the meaning. Copy any phone number, link, or email exactly. Output only the rewritten message.",
+          ].join(" "),
         },
         { role: "user", content: text.slice(0, 1200) },
       ],
       model: "gpt-4o-mini",
       temperature: 0.2,
-      maxTokens: 200,
+      maxTokens: 220,
     });
     const out = sanitizeAiOutput(resp.text);
-    return out && !/[ऀ-ॿ]/.test(out) ? out : null;
+    if (!out) return over ? truncateToWords(text, opts.maxWords) : text;
+    return opts.maxWords > 0 && wordCount(out) > opts.maxWords + 1
+      ? truncateToWords(out, opts.maxWords)
+      : out;
   } catch {
-    return null;
+    return over ? truncateToWords(text, opts.maxWords) : text;
   }
 }
 
@@ -287,35 +312,8 @@ const FOREIGN_WORD_RE =
   /\b(hola|gracias|por favor|porque|pero|quieres|quiere|necesita|necesitas|tambien|también|usted|senor|señor|claro que si|por supuesto|combinacion|combinación|champu|champú|detalles|recomiendo|recomendamos|cabello|medicamento|bonjour|merci|oui|obrigad|ol[aá]\b|por que|como estas|cómo estás)\b/i;
 function looksForeign(text: string): boolean {
   const t = text || "";
-  if (/[ऀ-ॿ]/.test(t)) return false; // Devanagari handled by romanizeReply
+  if (/[ऀ-ॿ]/.test(t)) return false; // Devanagari is handled by cleanupReply
   return FOREIGN_MARKER_RE.test(t) || FOREIGN_WORD_RE.test(t);
-}
-
-// Hard guard: force a reply into the client's language. The model occasionally
-// answers in Spanish/etc. despite the prompt, or slips out of English for an
-// English-only client — we rewrite rather than send the wrong language.
-async function forceTargetLanguage(text: string, target: "English" | "Hinglish"): Promise<string | null> {
-  try {
-    const resp = await openaiChatCompletion({
-      messages: [
-        {
-          role: "system",
-          content:
-            target === "English"
-              ? "Rewrite the message in natural, plain ENGLISH only. Keep the exact meaning, tone and length. Do NOT add or remove information. Copy any phone number, link or email EXACTLY. No Spanish or any other language. Output only the rewritten English message."
-              : "Rewrite the message in Hinglish (a Hindi+English mix) using ONLY Roman/English letters — no Devanagari, no Spanish or other foreign words. Keep the exact meaning, tone and length. Copy any phone number, link or email EXACTLY. Output only the rewritten message.",
-        },
-        { role: "user", content: text.slice(0, 1200) },
-      ],
-      model: "gpt-4o-mini",
-      temperature: 0.2,
-      maxTokens: 220,
-    });
-    const out = sanitizeAiOutput(resp.text);
-    return out || null;
-  } catch {
-    return null;
-  }
 }
 
 // Languages we let a client pick as their preferred reply language.
@@ -903,6 +901,16 @@ function matchImageTrigger(
  *  detail regardless because that's the one the bot actually has to
  *  classify. Earlier photos are just context. */
 const HISTORY_VISION_IMAGE_BUDGET = 4;
+/** Hard caps so a long chat cannot resend its whole history on every reply. */
+const HISTORY_MESSAGE_CAP = 12;
+const HISTORY_MESSAGE_CHARS = 500;
+const HISTORY_TOTAL_CHARS = 6000;
+
+function clipText(text: string, max: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) return trimmed;
+  return `${trimmed.slice(0, max).trimEnd()}…`;
+}
 
 async function buildHistory(opts: {
   contactId: string;
@@ -912,6 +920,10 @@ async function buildHistory(opts: {
   triggerMessageId: string;
 }): Promise<ChatMessage[]> {
   const admin = createServiceRoleClient();
+  const messageLimit = Math.min(
+    Math.max(1, opts.contextWindow || HISTORY_MESSAGE_CAP),
+    HISTORY_MESSAGE_CAP,
+  );
   const { data } = await admin
     .from("messages")
     .select(
@@ -922,7 +934,8 @@ async function buildHistory(opts: {
     // carry the brand context customers reply against.
     .or("direction.eq.inbound,status.in.(sent,delivered,read)")
     .order("timestamp", { ascending: false })
-    .limit(opts.contextWindow);
+    .order("id", { ascending: false })
+    .limit(messageLimit);
 
   const rows = ((data ?? []) as Array<MessageRow & { media_url?: string | null; media_mime_type?: string | null }>).reverse();
 
@@ -945,7 +958,7 @@ async function buildHistory(opts: {
     inboundImagesNewestFirst.slice(0, HISTORY_VISION_IMAGE_BUDGET),
   );
 
-  return rows
+  const built = rows
     .map<ChatMessage | null>((m, idx) => {
       const text = m.content?.trim() ?? "";
       const isImage =
@@ -967,7 +980,7 @@ async function buildHistory(opts: {
           return {
             role: "user",
             content: [
-              { type: "text", text: text || "[image]" },
+              { type: "text", text: clipText(text || "[image]", HISTORY_MESSAGE_CHARS) },
               {
                 type: "image_url",
                 image_url: { url: m.media_url!, detail: "high" },
@@ -979,7 +992,7 @@ async function buildHistory(opts: {
           return {
             role: "user",
             content: [
-              { type: "text", text: text || "[image]" },
+              { type: "text", text: clipText(text || "[image]", HISTORY_MESSAGE_CHARS) },
               {
                 type: "image_url",
                 image_url: { url: m.media_url!, detail: "low" },
@@ -992,17 +1005,32 @@ async function buildHistory(opts: {
         // model can read "earlier they shared a scalp photo with text X".
         return {
           role: "user",
-          content: text ? `[earlier image] ${text}` : "[earlier image]",
+          content: text
+            ? clipText(`[earlier image] ${text}`, HISTORY_MESSAGE_CHARS)
+            : "[earlier image]",
         };
       }
 
       if (!text) return null;
       return {
         role: m.direction === "inbound" ? "user" : "assistant",
-        content: text,
+        content: clipText(text, HISTORY_MESSAGE_CHARS),
       };
     })
     .filter((x): x is ChatMessage => x !== null);
+
+  // Keep the newest turns inside a character budget. The latest message
+  // always stays, so the question being answered is never dropped.
+  const sized: ChatMessage[] = [];
+  let used = 0;
+  for (let i = built.length - 1; i >= 0; i--) {
+    const message = built[i]!;
+    const size = typeof message.content === "string" ? message.content.length : 200;
+    if (sized.length > 0 && used + size > HISTORY_TOTAL_CHARS) break;
+    sized.push(message);
+    used += size;
+  }
+  return sized.reverse();
 }
 
 // =====================================================================
@@ -1256,6 +1284,21 @@ export async function runAutomation(opts: {
     contextWindow: config.context_window,
     triggerMessageId: opts.triggerMessageId,
   });
+
+  // A newer inbound is already saved. Stop before any model call. The newer
+  // message has its own run, and that run loads this message plus the newer
+  // one from the same chat. This run does not send a reply.
+  {
+    const latestId = await latestInboundMessageId(admin, contact.id);
+    if (latestId && latestId !== opts.triggerMessageId) {
+      stopTyping();
+      await admin
+        .from("automation_logs")
+        .update({ status: "skipped", skip_reason: "stale_trigger_newer_inbound" })
+        .eq("id", claimId);
+      return { status: "skipped", reason: "stale_trigger_newer_inbound" };
+    }
+  }
 
   // Preferred-language capture — until the client has picked a language, try
   // to read it from their latest message (their reply to the bot's greeting
@@ -1764,35 +1807,30 @@ export async function runAutomation(opts: {
     return { status: "skipped", reason: "empty output" };
   }
 
-  // Hard length cap — the long persona prompt can still produce verbose
-  // replies despite the word-limit rule. If a normal text reply runs past the
-  // configured limit, compress it to one short line (keeping any phone / link
-  // / email). wordLimit = 0 disables the cap.
-  if (!triggerIsImage && wordLimit > 0 && wordCount(cleaned) > wordLimit + 1) {
-    const short = await compressReply(cleaned, wordLimit);
-    if (short && wordCount(short) <= wordCount(cleaned)) cleaned = short;
-  }
-
-  // Hard Roman-script guard — the persona can still slip into Devanagari Hindi.
-  // If the reply contains any Devanagari, rewrite it to Hinglish (Roman) so we
-  // never send pure-Hindi script (operator policy: English / Hinglish only).
-  if (/[ऀ-ॿ]/.test(cleaned)) {
-    const roman = await romanizeReply(cleaned);
-    if (roman) cleaned = roman;
-  }
-
-  // Hard language guard — the model sometimes drifts into Spanish/Portuguese/etc.
-  // mid-chat (or out of English for an English-only client) despite the prompt.
-  // Deterministically rewrite into the client's language rather than trust the
-  // first output. wantsEnglish was resolved from contact.preferred_language above.
+  // Length is cut in code. Script or language is one cleanup call, and only
+  // when the reply actually breaks a rule. A normal reply is not rewritten.
   {
+    const overWords = !triggerIsImage && wordLimit > 0 && wordCount(cleaned) > wordLimit + 1;
+    const needsRoman = /[ऀ-ॿ]/.test(cleaned);
     const langTarget: "English" | "Hinglish" = wantsEnglish ? "English" : "Hinglish";
     const wrongLanguage = looksForeign(cleaned) || (wantsEnglish && !looksEnglish(cleaned));
-    if (wrongLanguage) {
-      const fixed = await forceTargetLanguage(cleaned, langTarget);
-      // Accept the rewrite only if it actually resolved the problem.
-      if (fixed && !looksForeign(fixed) && (!wantsEnglish || looksEnglish(fixed))) {
-        cleaned = fixed;
+    if (overWords || needsRoman || wrongLanguage) {
+      const rewritten = await cleanupReply(cleaned, {
+        maxWords: triggerIsImage ? 0 : wordLimit,
+        target: langTarget,
+        needsScriptOrLanguage: needsRoman || wrongLanguage,
+      });
+      if (needsRoman || wrongLanguage) {
+        const stillDevanagari = /[ऀ-ॿ]/.test(rewritten);
+        const stillWrong =
+          looksForeign(rewritten) || (wantsEnglish && !looksEnglish(rewritten));
+        if (!stillDevanagari && !stillWrong) {
+          cleaned = rewritten;
+        } else if (overWords && wordLimit > 0) {
+          cleaned = truncateToWords(cleaned, wordLimit);
+        }
+      } else {
+        cleaned = rewritten;
       }
     }
   }
@@ -1882,22 +1920,13 @@ export async function runAutomation(opts: {
     await new Promise((r) => setTimeout(r, delayMs));
   }
 
-  // Freshness / leader guard — if the client sent ANOTHER message after the
-  // one that triggered this run (while we were debouncing, generating, or
-  // delaying), this run is stale: bail and let the run for that newer message
-  // reply once, reading the full combined context. Without this, two quick
-  // client messages produce two separate bot replies instead of one.
+  // Same check after the model call. This only fires when the customer types
+  // during the few seconds of writing. That run already paid for one reply
+  // and does not send it. The newer run answers once, with both messages in
+  // its history.
   {
-    const { data: latestInbound } = await admin
-      .from("messages")
-      .select("id")
-      .eq("contact_id", contact.id)
-      .eq("direction", "inbound")
-      .order("timestamp", { ascending: false })
-      .order("id", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (latestInbound && latestInbound.id !== opts.triggerMessageId) {
+    const latestId = await latestInboundMessageId(admin, contact.id);
+    if (latestId && latestId !== opts.triggerMessageId) {
       stopTyping();
       await admin
         .from("automation_logs")
