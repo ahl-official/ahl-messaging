@@ -1902,14 +1902,45 @@ async function resumeWaitingRun(
 
 /** Returns: null → follow default edge; a string → follow that branch label;
  *  AWAIT_REPLY → park for the patient's reply; WAIT_DELAY → park for the tick. */
-/** Price-gate answer → CRM fields. Yes is a hot lead with budget.
- *  The other two taps are warm/cold and name the option they picked. */
+/** Starting price used in the customer remark. Patch is ₹30,000; extensions and toppers are ₹20,000. */
+function budgetAmountFor(product: string): string {
+  const p = product.toLowerCase();
+  if (p.includes("patch")) return "₹30,000";
+  if (p.includes("extension") || p.includes("topper") || p.includes("fringe")) return "₹20,000";
+  return "";
+}
+
+function budgetThing(product: string): string {
+  const p = product.toLowerCase();
+  if (p.includes("patch")) return "the hair patch";
+  if (p.includes("topper") || p.includes("fringe")) return "the topper";
+  if (p.includes("extension")) return "permanent extensions";
+  return product || "this service";
+}
+
+/** Options the customer already tapped, in conversation order, without repeats. */
+function selectedOptions(vars: Record<string, string>): string[] {
+  const keys = ["product", "interested_in", "patch_type", "product_choice", "urgency", "platform"];
+  const out: string[] = [];
+  for (const key of keys) {
+    const value = String(vars[key] || "").trim();
+    if (!value) continue;
+    if (out.some((item) => item.toLowerCase() === value.toLowerCase())) continue;
+    out.push(value);
+  }
+  return out;
+}
+
+/** Price-gate answer → one CRM remark plus the temperature fields.
+ *  Yes is a hot lead with budget. The other two taps say they may not have it. */
 function priceIntentFields(vars: Record<string, string>): {
   price_reply?: string;
   lead_temperature?: "HOT" | "WARM" | "COLD";
   budget_fit?: "yes" | "maybe" | "no";
   budget_product?: string;
   budget_note?: string;
+  remark?: string;
+  query?: string;
 } {
   const reply = String(vars.price_intent || "").trim();
   if (!reply) return {};
@@ -1926,16 +1957,26 @@ function priceIntentFields(vars: Record<string, string>): {
     lead_temperature = "COLD";
     budget_fit = "no";
   }
-  const budget_note =
+  const amount = budgetAmountFor(product);
+  const thing = budgetThing(product);
+  const hotMoney = amount ? `a budget of ${amount} for ${thing}` : `a budget for ${thing}`;
+  const otherMoney = amount ? `the budget of ${amount} for ${thing}` : `the budget for ${thing}`;
+  const picks = selectedOptions(vars);
+  const interest = picks.length ? `, interested in ${picks.join(", ")}` : "";
+  const city = String(vars.city || vars.City || "").trim();
+  const cityBit = city ? ` City: ${city}.` : "";
+  const remark =
     budget_fit === "yes"
-      ? `Hot lead. Has budget for ${product}. Selected: ${reply}.`
-      : `May not have the budget for ${product}. Selected: ${reply}.`;
+      ? `Hot lead! Has ${hotMoney}${interest}. Selected: ${reply}.${cityBit}`
+      : `${lead_temperature === "COLD" ? "Cold" : "Warm"} lead. May not have ${otherMoney}${interest}. Selected: ${reply}.${cityBit}`;
   return {
     price_reply: reply,
     lead_temperature,
     budget_fit,
     budget_product: product,
-    budget_note,
+    budget_note: remark,
+    remark,
+    query: remark,
   };
 }
 
