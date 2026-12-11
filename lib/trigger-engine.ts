@@ -256,6 +256,15 @@ async function isReturningLead(
   return (count ?? 0) > 0;
 }
 
+/** Ad opener lines that should restart intake the same way "Hi! Tell me more" does. */
+function isHairProductRestart(text: string): boolean {
+  const t = text.trim().toLowerCase().replace(/\s+/g, " ");
+  return (
+    t.includes("i want to know more about your hair patch") ||
+    t.includes("i want to know more about your hair extensions")
+  );
+}
+
 /** Hi / Hey / Hello openers — including elongated "Heyy", "Hiii", "Hello+". */
 function isGreetingOpener(text: string): boolean {
   const t = text.trim();
@@ -587,6 +596,7 @@ export async function matchAndRunTriggers(params: {
   const isAdOrLinkPayload =
     /\b(utm_|fbclid|gclid|ctwa_clid|placement\s*=)/i.test(inboundText) ||
     inboundText.toLowerCase().includes("tell me more") ||
+    isHairProductRestart(inboundText) ||
     /\bhttps?:\/\//i.test(inboundText) ||
     /\b(facebook\.com|fb\.watch|instagram\.com|youtu\.be|youtube\.com)\b/i.test(
       inboundText,
