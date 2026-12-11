@@ -260,8 +260,8 @@ async function isReturningLead(
 function isHairProductRestart(text: string): boolean {
   const t = text.trim().toLowerCase().replace(/\s+/g, " ");
   return (
-    t.includes("i want to know more about your hair patch") ||
-    t.includes("i want to know more about your hair extensions")
+    /i want to know more about (?:your )?hair patch\b/.test(t) ||
+    /i want to know more about (?:your )?hair extensions\b/.test(t)
   );
 }
 
