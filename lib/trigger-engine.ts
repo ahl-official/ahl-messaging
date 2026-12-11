@@ -1902,6 +1902,43 @@ async function resumeWaitingRun(
 
 /** Returns: null → follow default edge; a string → follow that branch label;
  *  AWAIT_REPLY → park for the patient's reply; WAIT_DELAY → park for the tick. */
+/** Price-gate answer → CRM fields. Yes is a hot lead with budget.
+ *  The other two taps are warm/cold and name the option they picked. */
+function priceIntentFields(vars: Record<string, string>): {
+  price_reply?: string;
+  lead_temperature?: "HOT" | "WARM" | "COLD";
+  budget_fit?: "yes" | "maybe" | "no";
+  budget_product?: string;
+  budget_note?: string;
+} {
+  const reply = String(vars.price_intent || "").trim();
+  if (!reply) return {};
+  const lower = reply.toLowerCase();
+  const product =
+    String(vars.budget_product || vars.interested_in || vars.product || "").trim() ||
+    "this service";
+  let lead_temperature: "HOT" | "WARM" | "COLD" = "WARM";
+  let budget_fit: "yes" | "maybe" | "no" = "maybe";
+  if (lower.startsWith("yes")) {
+    lead_temperature = "HOT";
+    budget_fit = "yes";
+  } else if (lower.includes("just checking")) {
+    lead_temperature = "COLD";
+    budget_fit = "no";
+  }
+  const budget_note =
+    budget_fit === "yes"
+      ? `Hot lead. Has budget for ${product}. Selected: ${reply}.`
+      : `May not have the budget for ${product}. Selected: ${reply}.`;
+  return {
+    price_reply: reply,
+    lead_temperature,
+    budget_fit,
+    budget_product: product,
+    budget_note,
+  };
+}
+
 async function executeNode(admin: Admin, node: NodeRow, ctx: RunContext): Promise<string | null> {
   const cfg = node.config ?? {};
   switch (node.node_type) {
@@ -2272,6 +2309,7 @@ async function executeNode(admin: Admin, node: NodeRow, ctx: RunContext): Promis
           fbclid: pickAttr(utmParams, ctx.vars, "fbclid"),
           wa_tracking: pickAttr(utmParams, ctx.vars, "wa_tracking"),
           lead_source: "WhatsApp",
+          ...priceIntentFields(ctx.vars),
           // n8n Decide: start = new row / retarget; update = edit same row
           flow_event: flowEvent,
           utm_params: utmParams,
@@ -2288,6 +2326,21 @@ async function executeNode(admin: Admin, node: NodeRow, ctx: RunContext): Promis
             err instanceof Error ? err.message : err,
           );
         });
+        const priceNote = priceIntentFields(ctx.vars).budget_note;
+        if (priceNote) {
+          await admin
+            .from("contact_notes")
+            .insert({
+              contact_id: ctx.contactId,
+              author_user_id: null,
+              body: priceNote,
+            })
+            .then(({ error }) => {
+              if (error) {
+                console.warn("[trigger-engine] price note failed:", error.message);
+              }
+            });
+        }
       }
       return null;
     }
